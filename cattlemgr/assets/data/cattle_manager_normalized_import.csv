@@ -1,0 +1,66 @@
+cattle_id,tag_number,name,gender,breed,life_stage,dob,approx_age_months,birth_type,mother_tag,father_tag_or_bull,current_lactation_no,last_lactation_date,dry_date,sale_priority,sold_date,comments,ai_date,bull_or_ai_code,pd_check_date,check_result,expected_calving_date,latest_total_avg_liters
+TAG-2,2,Kinjal,F,Gir,Milking,,,,,,5,2026-07-30,,Normal,,,,,,,,
+TAG-53,53,Parvati,F,Gir,Milking-AI,,,,,,4,2026-07-11,,Normal,,,2026-10-10,Madhav,2026-12-24,Pending,,4.2
+TAG-110,110,Punam,F,Gir,Milking,,,,,,3,2026-07-07,,Normal,,,,,,,,
+TAG-91,91,Tulsi,F,Gir,Milking-AI,,,,,,4,2026-07-03,,Normal,,,2026-10-19,Keshav.1,2027-01-02,Pending,,2.6
+TAG-94,94,Madhvi,F,Gir,Dry-AI,,,,,,4,2026-06-14,,Normal,,,2026-09-10,Keshav.1,2026-11-24,Pending,,5.3
+TAG-114,114,Mansi,F,Gir,Milking,,48,,,,1,2026-05-30,,Normal,,,,,,,,
+TAG-6,6,Kapila,F,Suvarna Kapila,Milking-AI,,,,,,5,2026-05-19,,Normal,,,2026-09-25,Ai 1028,2026-12-09,Pending,,4.5
+TAG-92,92,Dipali,F,Gir,Milking,,,,,,5,2026-05-26,,Normal,,,,,,,,3.1
+TAG-98,98,Vasudha,F,Gir,Milking-Pregnant,,,,,,4,2025-08-27,,Normal,,,2026-07-08,Madhav,2026-09-21,Pregnant,2027-04-19,
+TAG-99,99,Sonpari,F,Suvarna Kapila,Milking-AI,,,,,,1,2025-09-03,,Normal,,,2026-08-22,Madh/1028,2026-11-05,Pending,,
+TAG-95,95,Arohi,F,Gir,Milking,,,,,,,,,Normal,,,,,,,,0.8
+TAG-28,28,Ravi,F,Gir,Milking,,54,,,,1,2026-03-26,,Normal,,,,,,,,
+TAG-63,63,Shweta,F,Gir,Dry-Pregnant,,,,,,4,2026-01-17,,Normal,,,2026-05-15,Keshav.1,2026-07-29,Pregnant,2027-02-24,2.2
+TAG-71,71,Priyal,F,Gir,Milking,,,,,,5,2026-01-12,,Normal,,,,,,,,2.2
+TAG-103,103,Vedanshi,F,Gir,Milking,,,,,,,,,Normal,,,,,,,,
+TAG-18,18,Toral,F,Gir,Milking,,,,,,5,2026-11-19,,Normal,,,,,,,,2.7
+TAG-25,25,Radha,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-04-22,Keshav.1,2026-07-06,Pregnant,2027-02-01,3.2
+TAG-5,5,Kasturi,F,Gir,Milking-AI,,,,,,,,,Normal,,,2026-07-10,Keshav.1,2026-09-23,Pending,,1.6
+TAG-100,100,Unnati,F,Gir,Dry-Pregnant,,,,,,,,,High Sale Priority,,High sale priority,2026-04-25,Keshav.1,2026-07-09,Pregnant,2027-02-04,
+TAG-106,106,Aradhna,F,Suvarna Kapila,Milking,,,,,,,,,Normal,,,,,,,,
+TAG-93,93,Jaanvi,F,Gir,Milking,,,,,,3,2026-11-24,,Normal,,,,,,,,2.9
+TAG-108,108,Hetvi,F,Gir,Milking,,,,,,3,2026-11-15,,Normal,,,,,,,,
+TAG-8,8,Kaveri,F,Gir,Milking,,,,,,4,2026-11-04,,Normal,,,,,,,,
+TAG-89,89,Dhara,F,Gir,Milking,,,,,,5,2026-10-21,,Normal,,,,,,,,
+TAG-3,3,Kajal,F,Gir,Milking-AI,,,,,,4,2026-10-03,,Normal,,,2026-10-18,Keshav.1,2027-01-01,Pending,,
+TAG-96,96,Ananya,F,Gir,Milking,,,,,,3,2026-09-30,,Normal,,,,,,,,
+TAG-76,76,Bansi,F,Gir,Milking,,,,,,2,2026-09-21,,Normal,,,,,,,,3.4
+TAG-60,60,Ridhima,F,Gir,Milking,,,,,,3,2026-09-16,,Normal,,,,,,,,
+TAG-97,97,Devanshi,F,Gir,Milking,,,,,,3,2026-09-10,,Normal,,,,,,,,
+TAG-22,22,Kundan,F,Gir,Milking-AI,,,,,,3,2025-09-17,,Normal,,,2026-11-01,Madhav,2027-01-15,Pending,,
+TAG-21,21,Kanchan,F,Gir,Milking-Pregnant,,,,,,3,2026-02-08,,Normal,,,2026-06-08,Keshav.1,2026-08-22,Pregnant,2027-03-20,2.9
+TAG-4,4,Krupali,F,Gir,Milking-AI,,,,,,4,2026-01-08,,Normal,,,2026-10-17,Keshav.1,2026-12-31,Pending,,2.8
+TAG-57,57,Meghna,F,Gir,Milking-Pregnant,,,,,,2,2025-12-30,,Normal,,,2026-06-25,Keshav.1,2026-09-08,Pregnant,2027-04-06,
+TAG-61,61,Avni,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-02-15,Keshav.1,2026-05-01,Pregnant,2026-11-27,1.1
+TAG-126,126,Aishwarya,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-02-17,Keshav.1,2026-05-03,Pregnant,2026-11-29,
+TAG-14,14,Keshvi,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-02-20,Keshav.1,2026-05-06,Pregnant,2026-12-02,
+TAG-87,87,Bindiya,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-02-25,Keshav.1,2026-05-11,Pregnant,2026-12-07,
+TAG-90,90,Vedanshi (Sr),F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-02-26,Keshav.1,2026-05-12,Pregnant,2026-12-08,
+TAG-162,162,Komal,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-02-28,Keshav.1,2026-05-14,Pregnant,2026-12-10,1.8
+TAG-160,160,Bhargavi,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-04-02,Keshav.1,2026-06-16,Pregnant,2027-01-12,2.0
+TAG-113,113,Vaishnavi,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-04-13,Keshav.1,2026-06-27,Pregnant,2027-01-23,
+TAG-101,101,Sonali,F,Gir,Milking-Pregnant,,,,,,,,,Normal,,,2026-04-30,Keshav.1,2026-07-14,Pregnant,2027-02-09,
+UNTAGGED-DIPAVALI,,Dipavali,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-05-01,Ai,2026-07-15,Pregnant,2027-02-10,
+TAG-161,161,Mitali,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-06-01,Keshav,2026-08-15,Pregnant,2027-03-13,
+TAG-155,155,Arya,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-07-07,Madhav,2026-09-20,Pregnant,2027-04-18,
+TAG-12,12,Mohini,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-07-10,Keshav.1,2026-09-23,Pregnant,2027-04-21,2.6
+TAG-88,88,Saraswati,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2026-07-12,Madhav,2026-09-25,Pregnant,2027-04-23,
+TAG-121,121,Koyal,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2025-11-26,Keshav.1,2026-02-09,Pregnant,,
+TAG-10,10,Kriyal,F,Gir,Dry-Pregnant,,,,,,,,,Normal,,,2025-12-21,Keshav.1,2026-03-06,Pregnant,,
+TAG-15,15,Kalyani,F,Gir,Milking,,,,,,4,,,Normal,,,,,,,,4.4
+TAG-1,1,Krishna,F,Gir,Milking,,,,,,5,2025-12-09,,Normal,,,,,,,,2.4
+TAG-11,11,Tapsi,F,Gir,Sold,,,,,,,,,Sold,,Previous stage: Dry-Pr,2025-04-23,Keshav,2025-07-07,Pregnant,2026-02-02,3.5
+TAG-72,72,Purnima,F,Gir,Sold,,,,,,,,,Sold,,Previous stage: Dry-Pr,2025-05-12,Keshav,2025-07-26,Pregnant,2026-02-21,2.4
+TAG-86,86,Priya,F,Gir,Sold,2024-12-09,23,Single,71,Keshav,0,,,Sold,,Previous stage: F-Wnr,,,,,,
+UNTAGGED-DIPTI,,Dipti,F,Gir,Sold,2025-05-20,18,Single,92,Ai,0,,,Sold,,Previous stage: F-Calf,,,,,,
+UNTAGGED-TIYA,,Tiya,F,Gir,Sold,2025-03-19,20,Twin,11,Keshav,0,,,Sold,,Previous stage: F-Calf (Twin of Tapsi),,,,,,
+UNTAGGED-KALKI,,Kalki,F,Suvarna Kapila,Sold,2025-05-18,18,Single,6,Keshav,0,,,Sold,,Previous stage: F-Calf,,,,,,
+TAG-56,56,Harshali,F,Gir,Sold,,,,,,2,2025-09-07,,Sold,,Previous stage: Milk-Ai,2025-11-14,Keshav.1,2026-01-28,Pending,,
+TAG-59,59,Shivangi,F,Gir,Sold,,,,,,2,,,Sold,,Previous stage: Dry-Pr,2025-06-13,Keshav,2025-08-27,Pregnant,2026-03-25,1.5
+TAG-51,51,Sarasvati (Sold),F,Gir,Sold,,,,,,3,2025-09-20,,Sold,,Previous stage: Milk-Ai,2025-12-26,Keshav.1,2026-03-11,Pending,,2.4
+TAG-125,125,Adhya,F,Gir,Sold,,,,,,0,,,Sold,,Previous stage: F-Wnr,,,,,,
+UNTAGGED-STUTI,,Stuti,F,Gir,Sold,2025-09-20,,Single,51,Keshav,0,,,Sold,,Previous stage: F-Calf,,,,,,
+UNTAGGED-HARSH,,Harsh,M,Gir,Sold,2025-09-07,,Single,56,Keshav,0,,,Sold,,Previous stage: M-Calf,,,,,,
+TAG-135,135,Pranjal,F,Gir,Sold,2026-01-12,,Single,71,Keshav,0,,,Sold,,Previous stage: F-Calf,,,,,,
+UNTAGGED-PRINCY,,Princy,F,Gir,Sold,2026-07-07,,Single,110,Keshav.1,0,,,Sold,,Previous stage: F-Calf,,,,,,
