@@ -120,8 +120,9 @@ class DataManagementScreen extends StatelessWidget {
       if (file == null || !context.mounted) return;
       final bytes = await file.readAsBytes();
       if (!context.mounted) return;
-      final extension = (file.extension ?? p.extension(file.name).substring(1))
-          .toLowerCase();
+      final extension =
+          (file.extension ?? p.extension(file.name).replaceFirst('.', ''))
+              .toLowerCase();
       late final int count;
       if (extension == 'csv') {
         count = await context.read<FarmController>().importCsv(

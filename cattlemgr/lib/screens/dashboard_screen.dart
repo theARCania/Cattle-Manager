@@ -163,7 +163,8 @@ class DashboardScreen extends StatelessWidget {
                   alert['alert_type'] as String? ?? 'Farm reminder';
               final date = switch (alertType) {
                 'Pregnancy check' => alert['pd_check_date'] as String?,
-                'Expected calving' => alert['expected_calving_date'] as String?,
+                'Expected calving' ||
+                'Dry-off reminder' => alert['expected_calving_date'] as String?,
                 _ => alert['next_due_date'] as String?,
               };
               return Card(

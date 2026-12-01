@@ -9,10 +9,12 @@ class HerdScreen extends StatefulWidget {
   const HerdScreen({
     required this.initialFilter,
     required this.onOpenAnimal,
+    this.filterRevision = 0,
     super.key,
   });
 
   final String initialFilter;
+  final int filterRevision;
   final ValueChanged<Cattle> onOpenAnimal;
 
   @override
@@ -44,7 +46,8 @@ class _HerdScreenState extends State<HerdScreen> {
   @override
   void didUpdateWidget(covariant HerdScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialFilter != widget.initialFilter) {
+    if (oldWidget.initialFilter != widget.initialFilter ||
+        oldWidget.filterRevision != widget.filterRevision) {
       _filter = widget.initialFilter;
     }
   }

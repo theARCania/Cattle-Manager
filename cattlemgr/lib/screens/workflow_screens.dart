@@ -31,16 +31,16 @@ class _BulkMilkingScreenState extends State<BulkMilkingScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<FarmController>();
-    var animals = controller.cattle
-        .where(
-          (animal) => animal.isActive && animal.lifeStage.startsWith('Milking'),
-        )
-        .toList();
-    if (widget.initialAnimalId != null) {
-      animals = animals
-          .where((animal) => animal.id == widget.initialAnimalId)
-          .toList();
-    }
+    final animals = widget.initialAnimalId != null
+        ? controller.cattle
+              .where((animal) => animal.id == widget.initialAnimalId)
+              .toList()
+        : controller.cattle
+              .where(
+                (animal) =>
+                    animal.isActive && animal.lifeStage.startsWith('Milking'),
+              )
+              .toList();
     for (final animal in animals) {
       _am.putIfAbsent(animal.id, TextEditingController.new);
       _pm.putIfAbsent(animal.id, TextEditingController.new);
@@ -268,7 +268,7 @@ class RecordsScreen extends StatelessWidget {
           const Card(
             child: Padding(
               padding: EdgeInsets.all(18),
-              child: Text('No reminders due in the next 30 days.'),
+              child: Text('No reminders due soon.'),
             ),
           )
         else
@@ -294,16 +294,12 @@ class RecordsScreen extends StatelessWidget {
 
   Future<void> _addBulkMedical(BuildContext context) async {
     try {
-      final controller = context.read<FarmController>();
       final messenger = ScaffoldMessenger.of(context);
       final saved = await showMedicalRecordDialog(context);
       if (saved && messenger.mounted) {
-        await controller.refresh();
-        if (messenger.mounted) {
-          messenger.showSnackBar(
-            const SnackBar(content: Text('Health records saved.')),
-          );
-        }
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Health records saved.')),
+        );
       }
     } catch (error) {
       if (context.mounted) {
@@ -319,7 +315,8 @@ String _alertDate(Map<String, Object?> alert) {
   final type = alert['alert_type'];
   final date = switch (type) {
     'Pregnancy check' => alert['pd_check_date'] as String?,
-    'Expected calving' => alert['expected_calving_date'] as String?,
+    'Expected calving' ||
+    'Dry-off reminder' => alert['expected_calving_date'] as String?,
     _ => alert['next_due_date'] as String?,
   };
   return displayDate(date);
@@ -520,18 +517,16 @@ Future<bool> showMedicalRecordDialog(
     if (title.isEmpty) {
       throw const FormatException('Enter the vaccine or treatment name.');
     }
-    for (final id in selected) {
-      await controller.addMedicalRecord(
-        cattleId: id,
-        type: type,
-        title: title,
-        date: date,
-        nextDueDate: nextDue,
-        notes: notesController.text.trim().isEmpty
-            ? null
-            : notesController.text.trim(),
-      );
-    }
+    await controller.addMedicalRecordsBatch(
+      cattleIds: selected,
+      type: type,
+      title: title,
+      date: date,
+      nextDueDate: nextDue,
+      notes: notesController.text.trim().isEmpty
+          ? null
+          : notesController.text.trim(),
+    );
     return true;
   } finally {
     titleController.dispose();

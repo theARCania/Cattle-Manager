@@ -161,9 +161,10 @@ class FarmDatabase {
             'sold_date',
             'sold_notes',
             'comments',
-            'latest_avg_liters',
           ])
             key: record[key],
+          'latest_avg_liters':
+              record['latest_avg_liters'] ?? record['latest_total_avg_liters'],
           'updated_at': DateTime.now().toIso8601String(),
         };
         final current = await txn.query(
@@ -268,8 +269,20 @@ class FarmDatabase {
         limit: 1,
       );
       if (cattle.isEmpty) throw StateError('Animal no longer exists.');
+      final duplicate = await txn.query(
+        'breeding_records',
+        columns: ['id'],
+        where: 'cattle_id = ? AND ai_date = ?',
+        whereArgs: [cattleId, aiDate],
+        limit: 1,
+      );
+      if (duplicate.isNotEmpty) {
+        throw const FormatException(
+          'An AI record already exists for this animal on this date.',
+        );
+      }
       final oldStage = cattle.first['life_stage']! as String;
-      final newStage = oldStage.startsWith('Dry') ? 'Dry-AI' : 'Milking-AI';
+      final newStage = oldStage.startsWith('Milking') ? 'Milking-AI' : 'Dry-AI';
       final id = await txn.insert('breeding_records', {
         'cattle_id': cattleId,
         'ai_date': aiDate,
@@ -308,16 +321,18 @@ class FarmDatabase {
       final cattleId = records.first['cattle_id']! as String;
       final cattle = await txn.query(
         'cattle',
-        columns: ['life_stage'],
+        columns: ['life_stage', 'current_lactation_no'],
         where: 'id = ?',
         whereArgs: [cattleId],
         limit: 1,
       );
       final oldStage = cattle.first['life_stage']! as String;
-      final isDry = oldStage.startsWith('Dry');
+      final lactationNo =
+          (cattle.first['current_lactation_no'] as num?)?.toInt() ?? 0;
+      final isMilking = oldStage.startsWith('Milking');
       final stage = result == 'Pregnant'
-          ? (isDry ? 'Dry-Pregnant' : 'Milking-Pregnant')
-          : (isDry ? 'Dry' : 'Milking');
+          ? (isMilking ? 'Milking-Pregnant' : 'Dry-Pregnant')
+          : (isMilking ? 'Milking' : (lactationNo == 0 ? 'Heifer' : 'Dry'));
       await txn.update(
         'breeding_records',
         {'check_result': result, 'expected_calving_date': expectedCalvingDate},
@@ -418,14 +433,34 @@ class FarmDatabase {
     required String date,
     required String? nextDueDate,
     required String? notes,
+  }) => addMedicalRecordsBatch(
+    cattleIds: [cattleId],
+    type: type,
+    title: title,
+    date: date,
+    nextDueDate: nextDueDate,
+    notes: notes,
+  );
+
+  Future<void> addMedicalRecordsBatch({
+    required Iterable<String> cattleIds,
+    required String type,
+    required String title,
+    required String date,
+    required String? nextDueDate,
+    required String? notes,
   }) async {
-    await database.insert('medical_records', {
-      'cattle_id': cattleId,
-      'record_type': type,
-      'title': title,
-      'record_date': date,
-      'next_due_date': nextDueDate,
-      'notes': notes,
+    await database.transaction((txn) async {
+      for (final cattleId in cattleIds) {
+        await txn.insert('medical_records', {
+          'cattle_id': cattleId,
+          'record_type': type,
+          'title': title,
+          'record_date': date,
+          'next_due_date': nextDueDate,
+          'notes': notes,
+        });
+      }
     });
   }
 
@@ -435,39 +470,57 @@ class FarmDatabase {
     final through60 = _isoDate(now.add(const Duration(days: 60)));
     final breeding = await database.rawQuery(
       '''
-      SELECT breeding_records.*, cattle.name, cattle.tag_number, 'Pregnancy check' AS alert_type
+      SELECT breeding_records.*, cattle.name, cattle.tag_number,
+        'Pregnancy check' AS alert_type,
+        breeding_records.pd_check_date AS sort_date
       FROM breeding_records JOIN cattle ON cattle.id = breeding_records.cattle_id
-      WHERE breeding_records.check_result = 'Pending'
+      WHERE cattle.life_stage NOT IN ('Sold', 'Deceased')
+        AND breeding_records.check_result = 'Pending'
+        AND breeding_records.pd_check_date IS NOT NULL
         AND breeding_records.pd_check_date <= ?
       UNION ALL
-      SELECT breeding_records.*, cattle.name, cattle.tag_number, 'Expected calving' AS alert_type
+      SELECT breeding_records.*, cattle.name, cattle.tag_number,
+        'Expected calving' AS alert_type,
+        breeding_records.expected_calving_date AS sort_date
       FROM breeding_records JOIN cattle ON cattle.id = breeding_records.cattle_id
-      WHERE breeding_records.check_result = 'Pregnant'
+      WHERE cattle.life_stage NOT IN ('Sold', 'Deceased')
+        AND breeding_records.check_result = 'Pregnant'
         AND breeding_records.actual_calving_date IS NULL
+        AND breeding_records.expected_calving_date IS NOT NULL
         AND breeding_records.expected_calving_date <= ?
       UNION ALL
-      SELECT breeding_records.*, cattle.name, cattle.tag_number, 'Dry-off reminder' AS alert_type
+      SELECT breeding_records.*, cattle.name, cattle.tag_number,
+        'Dry-off reminder' AS alert_type,
+        breeding_records.expected_calving_date AS sort_date
       FROM breeding_records JOIN cattle ON cattle.id = breeding_records.cattle_id
-      WHERE breeding_records.check_result = 'Pregnant'
+      WHERE cattle.life_stage = 'Milking-Pregnant'
+        AND breeding_records.check_result = 'Pregnant'
         AND breeding_records.actual_calving_date IS NULL
-        AND cattle.life_stage = 'Milking-Pregnant'
+        AND breeding_records.expected_calving_date IS NOT NULL
+        AND breeding_records.expected_calving_date > ?
         AND breeding_records.expected_calving_date <= ?
-      ORDER BY pd_check_date
       ''',
-      [through14, through30, through60],
+      [through14, through30, through30, through60],
     );
     final medical = await database.rawQuery(
       '''
       SELECT medical_records.*, cattle.name, cattle.tag_number,
-        'Medical due' AS alert_type
+        'Medical due' AS alert_type,
+        medical_records.next_due_date AS sort_date
       FROM medical_records JOIN cattle ON cattle.id = medical_records.cattle_id
-      WHERE medical_records.next_due_date IS NOT NULL
+      WHERE cattle.life_stage NOT IN ('Sold', 'Deceased')
+        AND medical_records.next_due_date IS NOT NULL
         AND medical_records.next_due_date <= ?
-      ORDER BY medical_records.next_due_date
       ''',
       [through30],
     );
-    return [...breeding, ...medical];
+    final combined = [...breeding, ...medical];
+    combined.sort(
+      (a, b) => ((a['sort_date'] as String?) ?? '').compareTo(
+        (b['sort_date'] as String?) ?? '',
+      ),
+    );
+    return combined;
   }
 
   Future<Map<String, List<Map<String, Object?>>>> exportTables() async {

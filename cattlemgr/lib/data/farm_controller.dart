@@ -109,9 +109,25 @@ class FarmController extends ChangeNotifier {
     required DateTime date,
     required DateTime? nextDueDate,
     required String? notes,
+  }) => addMedicalRecordsBatch(
+    cattleIds: [cattleId],
+    type: type,
+    title: title,
+    date: date,
+    nextDueDate: nextDueDate,
+    notes: notes,
+  );
+
+  Future<void> addMedicalRecordsBatch({
+    required Iterable<String> cattleIds,
+    required String type,
+    required String title,
+    required DateTime date,
+    required DateTime? nextDueDate,
+    required String? notes,
   }) async {
-    await database.addMedicalRecord(
-      cattleId: cattleId,
+    await database.addMedicalRecordsBatch(
+      cattleIds: cattleIds,
       type: type,
       title: title,
       date: isoDate(date),

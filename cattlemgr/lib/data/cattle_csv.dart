@@ -22,11 +22,18 @@ class CattleCsv {
       final name = _value(values, 'name');
       if (name.isEmpty) continue;
       final tag = _nullable(values['tag_number']);
-      final id = _value(values, 'cattle_id').isNotEmpty
+      final explicitId = _value(values, 'cattle_id').isNotEmpty
           ? _value(values, 'cattle_id')
+          : _value(values, 'id');
+      final id = explicitId.isNotEmpty
+          ? explicitId
           : tag == null
           ? 'UNTAGGED-${name.toUpperCase()}'
           : 'TAG-$tag';
+
+      final avgLitersText = _value(values, 'latest_total_avg_liters').isNotEmpty
+          ? _value(values, 'latest_total_avg_liters')
+          : _value(values, 'latest_avg_liters');
 
       records.add({
         'id': id,
@@ -61,9 +68,7 @@ class CattleCsv {
         'pd_check_date': _date(values['pd_check_date']),
         'check_result': _nullable(values['check_result']),
         'expected_calving_date': _date(values['expected_calving_date']),
-        'latest_total_avg_liters': double.tryParse(
-          _value(values, 'latest_total_avg_liters'),
-        ),
+        'latest_avg_liters': double.tryParse(avgLitersText),
       });
     }
     return records;

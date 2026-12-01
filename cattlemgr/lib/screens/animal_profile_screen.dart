@@ -456,12 +456,17 @@ class _BreedingTabState extends State<_BreedingTab> {
       );
       if (!mounted) return;
       setState(_reload);
+      final isTwins = input.gender == 'Twins';
       final createCalf = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Create calf record?'),
-          content: const Text(
-            'The cow is now marked as milking. Add the newborn to the herd?',
+          title: Text(
+            isTwins ? 'Create twin calf records?' : 'Create calf record?',
+          ),
+          content: Text(
+            isTwins
+                ? 'The cow is now marked as milking. Add the newborn twins to the herd?'
+                : 'The cow is now marked as milking. Add the newborn to the herd?',
           ),
           actions: [
             TextButton(
@@ -470,21 +475,58 @@ class _BreedingTabState extends State<_BreedingTab> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Add calf'),
+              child: Text(isTwins ? 'Add first calf' : 'Add calf'),
             ),
           ],
         ),
       );
       if (createCalf == true && mounted) {
+        final mother = widget.animal.tagNumber ?? widget.animal.name;
+        final sire = record['bull_or_ai_code'] as String?;
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => EditAnimalScreen(
-              motherTag: widget.animal.tagNumber ?? widget.animal.name,
-              fatherTagOrBull: record['bull_or_ai_code'] as String?,
+              motherTag: mother,
+              fatherTagOrBull: sire,
               initialDob: input.date,
+              initialName: input.name,
+              initialTagNumber: input.tag,
+              initialGender: input.gender == 'M' ? 'M' : 'F',
             ),
           ),
         );
+        if (isTwins && mounted) {
+          final addSecond = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Add second twin calf?'),
+              content: const Text(
+                'Would you like to add the second calf from this calving?',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Later'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Add second calf'),
+                ),
+              ],
+            ),
+          );
+          if (addSecond == true && mounted) {
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => EditAnimalScreen(
+                  motherTag: mother,
+                  fatherTagOrBull: sire,
+                  initialDob: input.date,
+                ),
+              ),
+            );
+          }
+        }
         if (mounted) setState(_reload);
       }
     } catch (error) {
@@ -1041,7 +1083,6 @@ class _MedicalTabState extends State<_MedicalTab> {
     );
     if (saved && mounted) {
       setState(_reload);
-      await context.read<FarmController>().refresh();
     }
   }
 }
