@@ -19,6 +19,7 @@ class Cattle {
     this.comments,
     this.soldDate,
     this.soldNote,
+    this.ward,
     this.sortOrder = 0,
   });
 
@@ -40,6 +41,9 @@ class Cattle {
   final String? comments;
   final String? soldDate;
   final String? soldNote;
+
+  /// ICU / Pregnancy / Delivery, or null when not in a ward.
+  final String? ward;
   final int sortOrder;
 
   bool get isSold => soldDate != null;
@@ -47,6 +51,14 @@ class Cattle {
   bool get isMilking => milkingStages.contains(stage);
   bool get isCow => milkingStages.contains(stage) || dryStages.contains(stage);
   String get displayName => name.trim().isEmpty ? 'No name' : name.trim();
+  String get label => tag == null ? displayName : '$displayName ($tag)';
+
+  /// True when [parent] (a Mother/Father entry) refers to this animal.
+  bool isNamed(String? parent) {
+    final p = parent?.trim().toLowerCase() ?? '';
+    if (p.isEmpty) return false;
+    return p == name.trim().toLowerCase() || p == (tag ?? '').trim().toLowerCase();
+  }
 
   String get sellLabel {
     if (stage == st.bull) return 'Sell Bull';
@@ -71,6 +83,7 @@ class Cattle {
     comments: map['comments'] as String?,
     soldDate: map['sold_date'] as String?,
     soldNote: map['sold_note'] as String?,
+    ward: map['ward'] as String?,
     sortOrder: (map['sort_order'] as num?)?.toInt() ?? 0,
   );
 
@@ -91,6 +104,7 @@ class Cattle {
     'comments': _clean(comments),
     'sold_date': soldDate,
     'sold_note': _clean(soldNote),
+    'ward': _clean(ward),
     'sort_order': sortOrder,
   };
 

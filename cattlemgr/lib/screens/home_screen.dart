@@ -37,6 +37,42 @@ class HomeScreen extends StatelessWidget {
             ],
           ),
         ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            for (final w in wards)
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: w == wards.last ? 0 : 8),
+                  child: Card(
+                    child: InkWell(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => Scaffold(
+                            appBar: AppBar(title: Text(w.label)),
+                            body: HerdScreen(ward: w.key),
+                          ),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+                        child: Column(
+                          children: [
+                            Text(
+                              '${farm.wardCount(w.key)}',
+                              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: w.color),
+                            ),
+                            Text(w.label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
         if (farm.reminders.isNotEmpty) ...[
           const SizedBox(height: 20),
           const Text('Coming up', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
@@ -54,10 +90,8 @@ class HomeScreen extends StatelessWidget {
                   color: r.overdue ? const Color(0xFFC62828) : null,
                 ),
               ),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => CattleScreen(cattleId: r.cattleId)),
-              ),
+              onTap: () =>
+                  Navigator.push(context, MaterialPageRoute<void>(builder: (_) => CattleScreen(cattleId: r.cattleId))),
             ),
         ],
       ],
@@ -92,7 +126,9 @@ class _CountLine extends StatelessWidget {
         ),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: const BoxDecoration(border: Border(top: BorderSide(color: _border, width: 0.6))),
+          decoration: const BoxDecoration(
+            border: Border(top: BorderSide(color: _border, width: 0.6)),
+          ),
           child: Row(
             children: [
               Expanded(child: Text(row.label, style: style)),

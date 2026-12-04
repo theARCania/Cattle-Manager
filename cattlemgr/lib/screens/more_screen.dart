@@ -38,8 +38,55 @@ class MoreScreen extends StatelessWidget {
         tile(Icons.restore, 'Restore backup', () => _restore(context)),
         const SizedBox(height: 8),
         tile(Icons.table_view_outlined, 'Export herd (CSV for Sheets/Excel)', () => _exportCsv(context)),
+        const SizedBox(height: 8),
+        tile(
+          Icons.settings_outlined,
+          'Next due: Deworming ${farm.dewormDays} days, Vaccination ${farm.vaccineDays} days',
+          () => _dueSettings(context),
+        ),
       ],
     );
+  }
+
+  /// How far ahead "Next due" is auto-filled for deworming and vaccination.
+  Future<void> _dueSettings(BuildContext context) async {
+    final farm = context.read<FarmController>();
+    final deworm = TextEditingController(text: '${farm.dewormDays}');
+    final vaccine = TextEditingController(text: '${farm.vaccineDays}');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Next due (days after)'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: deworm,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Deworming (days)'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: vaccine,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Vaccination (days)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final d = int.tryParse(deworm.text.trim());
+    final v = int.tryParse(vaccine.text.trim());
+    if (d == null || v == null || d <= 0 || v <= 0) {
+      if (context.mounted) toast(context, 'Enter whole numbers of days');
+      return;
+    }
+    await farm.setNextDueDays(deworm: d, vaccine: v);
   }
 
   /// Phone: share sheet (WhatsApp, Drive…). Laptop: a normal "Save as" dialog.
@@ -124,10 +171,8 @@ class SoldScreen extends StatelessWidget {
                     style: const TextStyle(fontSize: 15),
                   ),
                   trailing: Text(displayDate(c.soldDate), style: const TextStyle(fontSize: 17)),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(builder: (_) => CattleScreen(cattleId: c.id!)),
-                  ),
+                  onTap: () =>
+                      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => CattleScreen(cattleId: c.id!))),
                 );
               },
             ),

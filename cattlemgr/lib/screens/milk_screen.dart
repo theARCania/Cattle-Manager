@@ -41,10 +41,7 @@ class _MilkScreenState extends State<MilkScreen> {
             minimumSize: const Size.fromHeight(54),
             textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(builder: (_) => const WeeklyMilkScreen()),
-          ),
+          onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const WeeklyMilkScreen())),
           icon: const Icon(Icons.calendar_view_week),
           label: const Text('Cow Wise Entry'),
         ),
@@ -138,7 +135,8 @@ class _MilkScreenState extends State<MilkScreen> {
   );
 }
 
-/// Once a week (Sunday): morning and evening litres for each milking cow.
+/// Once a week (Sunday): each milking cow's evening litres. Only the evening is
+/// measured; the morning is taken to be the same.
 class WeeklyMilkScreen extends StatefulWidget {
   const WeeklyMilkScreen({super.key});
 
@@ -148,7 +146,7 @@ class WeeklyMilkScreen extends StatefulWidget {
 
 class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
   late DateTime _date = today().subtract(Duration(days: today().weekday % 7));
-  final _fields = <int, (TextEditingController, TextEditingController)>{};
+  final _fields = <int, TextEditingController>{};
 
   @override
   void initState() {
@@ -159,19 +157,15 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
   Future<void> _loadExisting() async {
     final rows = await context.read<FarmController>().db.weeklyMilkForDate(isoDate(_date));
     for (final f in _fields.values) {
-      f.$1.clear();
-      f.$2.clear();
+      f.clear();
     }
     for (final r in rows) {
-      final f = _field((r['cattle_id']! as num).toInt());
-      f.$1.text = _l((r['morning']! as num).toDouble());
-      f.$2.text = _l((r['evening']! as num).toDouble());
+      _field((r['cattle_id']! as num).toInt()).text = _l((r['evening']! as num).toDouble());
     }
     if (mounted) setState(() {});
   }
 
-  (TextEditingController, TextEditingController) _field(int id) =>
-      _fields.putIfAbsent(id, () => (TextEditingController(), TextEditingController()));
+  TextEditingController _field(int id) => _fields.putIfAbsent(id, TextEditingController.new);
 
   @override
   Widget build(BuildContext context) {
@@ -211,9 +205,7 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
                           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                         ),
                       ),
-                      Expanded(flex: 2, child: _box(f.$1, 'M')),
-                      const SizedBox(width: 8),
-                      Expanded(flex: 2, child: _box(f.$2, 'E')),
+                      Expanded(flex: 2, child: _box(f, 'Evening (L)')),
                     ],
                   ),
                 );
@@ -227,11 +219,9 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
           final entries = <int, ({double morning, double evening})>{};
           for (final c in cows) {
             final f = _field(c.id!);
-            if (f.$1.text.trim().isEmpty && f.$2.text.trim().isEmpty) continue;
-            entries[c.id!] = (
-              morning: double.tryParse(f.$1.text) ?? 0,
-              evening: double.tryParse(f.$2.text) ?? 0,
-            );
+            final litres = double.tryParse(f.text.trim());
+            if (litres == null) continue;
+            entries[c.id!] = (morning: litres, evening: litres);
           }
           await context.read<FarmController>().saveWeeklyMilk(_date, entries);
           if (!context.mounted) return;

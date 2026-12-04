@@ -70,7 +70,9 @@ void main() {
     expect(parseSheetDate('4/1/2027'), '2027-01-04');
     expect(parseSheetDate('31/02/26'), isNull);
     expect(parseSheetDate(''), isNull);
-    final rows = CattleCsv.parse('${_header}Ananya ,96,milking,,,,,,,,3,30/09/26\n,,M-Calf,,,,,19/11/26,Toral,Keshav.1,,\n,,,,,,,,,,,\n');
+    final rows = CattleCsv.parse(
+      '${_header}Ananya ,96,milking,,,,,,,,3,30/09/26\n,,M-Calf,,,,,19/11/26,Toral,Keshav.1,,\n,,,,,,,,,,,\n',
+    );
     expect(rows, hasLength(2));
     expect(rows[0].cattle.name, 'Ananya');
     expect(rows[0].cattle.stage, milking);
@@ -146,6 +148,103 @@ void main() {
     expect(CattleCsv.parse(farm.exportCsv()).single.cattle.aiDate, '2026-10-18');
   });
 
+  test('heat check: back in heat counts a failed AI; calving keeps a lactation record', () async {
+    final farm = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\n');
+    final gauri = _id(farm, 'Gauri');
+    expect(farm.byId(gauri)!.label, 'Gauri (7)');
+    await farm.logAi(gauri, today().subtract(const Duration(days: 15)), 'Madhav');
+    expect(farm.reminders.map((r) => r.what), contains('Heat check'));
+    await farm.heatResult(gauri, cameInHeat: true);
+    expect(farm.byId(gauri)!.stage, milking);
+    expect(farm.byId(gauri)!.aiDate, isNull);
+    expect(farm.reminders.map((r) => r.what), isNot(contains('Heat check')));
+
+    await farm.logAi(gauri, today().add(const Duration(days: 6)), 'Keshav.1');
+    await farm.heatResult(gauri, cameInHeat: false);
+    expect(farm.byId(gauri)!.stage, milkAi);
+    await farm.checkResult(gauri, pregnant: true);
+    final history = await farm.db.breedingHistory(gauri);
+    expect(history.map((b) => b['result']), ['Pregnant', 'Repeat']);
+
+    // Sunday evening milk in lactation 2, recorded as morning = evening.
+    await farm.saveWeeklyMilk(DateTime(2026, 3, 1), {gauri: (morning: 5, evening: 5)});
+    await farm.saveWeeklyMilk(DateTime(2026, 3, 8), {gauri: (morning: 4, evening: 4)});
+
+    final calfId = await farm.calved(gauri, today().add(const Duration(days: 300)), calfStage: fCalf, calfName: 'Gita');
+    final lacts = await farm.db.lactations(gauri);
+    expect(lacts.map((l) => l['lact_no']), [3, 2]);
+    expect(lacts.first['bull'], 'Keshav.1');
+    expect(lacts.first['ai_attempts'], 2);
+    expect(lacts.first['calf_id'], calfId);
+    expect(lacts.last['calving_date'], '2026-01-01');
+    expect(farm.offspringOf(farm.byId(gauri)!).single.name, 'Gita');
+  });
+
+  test('vaccination for a whole group, with next due from settings', () async {
+    final farm = await _farm(
+      'Gauri,7,Milking,,,,,,,,2,01/01/26\nNandi,8,Heifer,,,,,,,,,\nChotu,,M-Calf,,,,,01/09/26,Gauri,Madhav,,\n',
+    );
+    expect(farm.nextDueDays('Deworming'), 60);
+    expect(farm.nextDueDays('Vaccination'), 365);
+    await farm.setNextDueDays(deworm: 90, vaccine: 180);
+    expect(farm.nextDueDays('Deworming'), 90);
+    final cows = farm.herd.where((c) => eventGroups['All Cows']!.contains(c.stage)).map((c) => c.id!);
+    await farm.addHealthMany(cows, 'Deworming', DateTime(2026, 12, 1), DateTime(2027, 3, 1), null);
+    expect(await farm.db.healthForCow(_id(farm, 'Gauri')), hasLength(1));
+    expect(await farm.db.healthForCow(_id(farm, 'Nandi')), isEmpty);
+    expect(farm.motherNames, containsAll(['Gauri', 'Nandi']));
+    expect(farm.bullNames, ['Madhav']);
+    await farm.setWard(_id(farm, 'Nandi'), 'ICU');
+    expect(farm.wardCount('ICU'), 1);
+  });
+
+  test('a version 1 database upgrades without losing data', () async {
+    final dir = await Directory.systemTemp.createTemp('cattle');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/v1.db';
+    final old = await databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, _) async {
+          await db.execute(
+            'CREATE TABLE cattle (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT \'\', tag TEXT, stage TEXT NOT NULL, dob TEXT, mother TEXT, father TEXT, lact_no INTEGER, lact_date TEXT, ai_date TEXT, check_date TEXT, due_date TEXT, bull TEXT, comments TEXT, sold_date TEXT, sold_note TEXT, sort_order INTEGER NOT NULL DEFAULT 0)',
+          );
+          await db.execute(
+            "CREATE TABLE breeding (id INTEGER PRIMARY KEY AUTOINCREMENT, cattle_id INTEGER NOT NULL, ai_date TEXT NOT NULL, bull TEXT, check_date TEXT, result TEXT NOT NULL DEFAULT 'Pending', due_date TEXT, calving_date TEXT)",
+          );
+          await db.execute(
+            'CREATE TABLE daily_milk (date TEXT PRIMARY KEY, morning REAL NOT NULL DEFAULT 0, evening REAL NOT NULL DEFAULT 0)',
+          );
+          await db.execute(
+            'CREATE TABLE weekly_milk (id INTEGER PRIMARY KEY AUTOINCREMENT, cattle_id INTEGER NOT NULL, date TEXT NOT NULL, morning REAL NOT NULL DEFAULT 0, evening REAL NOT NULL DEFAULT 0, UNIQUE(cattle_id, date))',
+          );
+          await db.execute(
+            'CREATE TABLE health (id INTEGER PRIMARY KEY AUTOINCREMENT, cattle_id INTEGER NOT NULL, type TEXT NOT NULL, date TEXT NOT NULL, next_due TEXT, notes TEXT)',
+          );
+          await db.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+          await db.insert('cattle', {
+            'name': 'Kajal',
+            'tag': '3',
+            'stage': milkAi,
+            'lact_no': 4,
+            'lact_date': '2026-10-03',
+            'ai_date': '2026-10-18',
+          });
+          await db.insert('breeding', {'cattle_id': 1, 'ai_date': '2026-10-18', 'bull': 'Keshav.1'});
+          await db.insert('settings', {'key': 'seeded', 'value': '1'});
+        },
+      ),
+    );
+    await old.close();
+    final db = await FarmDatabase.openAt(path);
+    addTearDown(db.close);
+    final kajal = (await db.allCattle()).single;
+    expect(kajal.ward, isNull);
+    expect((await db.lactations(kajal.id!)).single['lact_no'], 4);
+    expect((await db.breedingHistory(kajal.id!)).single['heat'], 'No heat');
+  });
+
   group('screens opened from the shell', () {
     Future<void> settle(WidgetTester tester) async {
       for (var i = 0; i < 5; i++) {
@@ -175,7 +274,33 @@ void main() {
       await settle(tester);
       expect(tester.takeException(), isNull);
       expect(find.text('Check: Pregnant'), findsOneWidget);
+      expect(find.text('Sell Cow'), findsNothing);
+      expect(find.text('Lactations'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.edit));
+      await settle(tester);
+      await tester.scrollUntilVisible(find.text('Sell Cow'), 300, scrollable: find.byType(Scrollable).first);
       expect(find.text('Sell Cow'), findsOneWidget);
+    });
+
+    testWidgets('Add Event gives a deworming to all cows at once', (tester) async {
+      final farm = await start(tester);
+      await tester.tap(find.text('Herd').last);
+      await settle(tester);
+      await tester.tap(find.text('Add'));
+      await settle(tester);
+      await tester.tap(find.text('Add Event'));
+      await settle(tester);
+      await tester.tap(find.text('Deworming'));
+      await settle(tester);
+      expect(find.text(displayDate(isoDate(today().add(const Duration(days: 60))))), findsOneWidget);
+      await tester.tap(find.text('All Cows'));
+      await settle(tester);
+      expect(find.text('2 cattle selected'), findsOneWidget);
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      final rows = (await tester.runAsync(() => farm.db.healthForCow(_id(farm, 'Kajal'))))!;
+      expect(rows.single['type'], 'Deworming');
     });
 
     testWidgets('a new cow can be added', (tester) async {
@@ -184,13 +309,20 @@ void main() {
       await settle(tester);
       await tester.tap(find.text('Add'));
       await settle(tester);
+      await tester.tap(find.text('Add Cattle'));
+      await settle(tester);
       await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Nandini');
+      await tester.enterText(find.widgetWithText(TextField, 'Mother'), 'Ga');
+      await settle(tester);
+      await tester.tap(find.text('Gauri'));
+      await settle(tester);
       await tester.enterText(find.widgetWithText(TextField, 'Tag'), '200');
       await tester.ensureVisible(find.text('Save'));
       await tester.tap(find.text('Save'));
       await settle(tester);
       expect(tester.takeException(), isNull);
       expect(farm.herd.map((c) => c.name), contains('Nandini'));
+      expect(farm.herd.firstWhere((c) => c.name == 'Nandini').mother, 'Gauri');
     });
 
     testWidgets('Cow Wise Entry opens and saves', (tester) async {
@@ -200,7 +332,7 @@ void main() {
       await tester.tap(find.text('Cow Wise Entry'));
       await settle(tester);
       expect(tester.takeException(), isNull);
-      await tester.enterText(find.widgetWithText(TextField, 'M').first, '5');
+      await tester.enterText(find.widgetWithText(TextField, 'Evening (L)').first, '5');
       await tester.tap(find.text('Save'));
       await settle(tester);
       final id = _id(farm, 'Gauri');

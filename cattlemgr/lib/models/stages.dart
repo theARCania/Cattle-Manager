@@ -99,3 +99,37 @@ final List<CountRow> countRows = [
   const CountRow('Bulls', {bull}),
   CountRow('Total', stages.map((s) => s.short).toSet(), total: true),
 ];
+
+/// Optional wards an animal can be put in (stored short, shown with "Ward").
+class Ward {
+  const Ward(this.key, this.label, this.color);
+
+  final String key;
+  final String label;
+  final Color color;
+}
+
+const List<Ward> wards = [
+  Ward('ICU', 'ICU Ward', Color(0xFFC62828)),
+  Ward('Pregnancy', 'Pregnancy Ward', Color(0xFF0B5394)),
+  Ward('Delivery', 'Delivery Ward', Color(0xFF7A3E00)),
+];
+
+Ward? wardInfo(String? key) {
+  for (final w in wards) {
+    if (w.key == key) return w;
+  }
+  return null;
+}
+
+/// Groups offered when adding a vaccination/deworming to many animals at once.
+final Map<String, Set<String>> eventGroups = {
+  'All Cattle': stages.map((s) => s.short).toSet(),
+  'All Cows': {...milkingStages, ...dryStages},
+  'Milking Cows': milkingStages,
+  'Dry Cows': dryStages,
+  'Heifers': {heifer},
+  'All Weaners': {fWnr, mWnr},
+  'All Calves': {fCalf, mCalf},
+  'Bulls': {bull},
+};

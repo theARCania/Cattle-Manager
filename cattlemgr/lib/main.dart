@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'data/farm_controller.dart';
 import 'data/farm_database.dart';
 import 'screens/edit_cattle_screen.dart';
+import 'screens/health_event_screen.dart';
 import 'screens/herd_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/milk_screen.dart';
@@ -60,7 +61,11 @@ class _CattleManagerAppState extends State<CattleManagerApp> {
           surfaceTintColor: Colors.transparent,
           titleTextStyle: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.black),
         ),
-        cardTheme: const CardThemeData(color: Colors.white, surfaceTintColor: Colors.transparent, margin: EdgeInsets.zero),
+        cardTheme: const CardThemeData(
+          color: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          margin: EdgeInsets.zero,
+        ),
         inputDecorationTheme: const InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
@@ -70,9 +75,7 @@ class _CattleManagerAppState extends State<CattleManagerApp> {
       ),
       // The provider must sit above the Navigator (not inside `home`), or every
       // pushed screen — cow card, Add, Cow Wise Entry — can't find it.
-      builder: (context, child) => farm == null
-          ? child!
-          : ChangeNotifierProvider.value(value: farm, child: child),
+      builder: (context, child) => farm == null ? child! : ChangeNotifierProvider.value(value: farm, child: child),
       home: farm != null
           ? const _Shell()
           : _error != null
@@ -105,33 +108,66 @@ class _Shell extends StatefulWidget {
 
 class _ShellState extends State<_Shell> {
   int _tab = 0;
+  bool _addOpen = false;
+
+  /// "Add" opens into Add Cattle and Add Event (vaccination / deworming).
+  Widget _addButton(BuildContext context) {
+    void open(Widget screen) {
+      setState(() => _addOpen = false);
+      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (_addOpen) ...[
+          FloatingActionButton.extended(
+            heroTag: 'addEvent',
+            onPressed: () => open(const HealthEventScreen()),
+            icon: const Icon(Icons.vaccines),
+            label: const Text('Add Event', style: TextStyle(fontSize: 18)),
+          ),
+          const SizedBox(height: 12),
+          FloatingActionButton.extended(
+            heroTag: 'addCattle',
+            onPressed: () => open(const EditCattleScreen()),
+            icon: const Icon(Icons.pets),
+            label: const Text('Add Cattle', style: TextStyle(fontSize: 18)),
+          ),
+          const SizedBox(height: 12),
+        ],
+        FloatingActionButton.extended(
+          heroTag: 'add',
+          onPressed: () => setState(() => _addOpen = !_addOpen),
+          icon: Icon(_addOpen ? Icons.close : Icons.add),
+          label: Text(_addOpen ? 'Close' : 'Add', style: const TextStyle(fontSize: 18)),
+        ),
+      ],
+    );
+  }
 
   static const _titles = ['Cattle', 'Herd', 'Milk', 'More'];
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(_titles[_tab])),
-    body: IndexedStack(
-      index: _tab,
-      children: const [HomeScreen(), HerdScreen(), MilkScreen(), MoreScreen()],
-    ),
-    floatingActionButton: _tab == 1
-        ? FloatingActionButton.extended(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const EditCattleScreen()),
-            ),
-            icon: const Icon(Icons.add),
-            label: const Text('Add', style: TextStyle(fontSize: 18)),
-          )
-        : null,
+    body: IndexedStack(index: _tab, children: const [HomeScreen(), HerdScreen(), MilkScreen(), MoreScreen()]),
+    floatingActionButton: _tab == 1 ? _addButton(context) : null,
     bottomNavigationBar: NavigationBar(
       selectedIndex: _tab,
-      onDestinationSelected: (i) => setState(() => _tab = i),
+      onDestinationSelected: (i) => setState(() {
+        _tab = i;
+        _addOpen = false;
+      }),
       destinations: const [
         NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
         NavigationDestination(icon: Icon(Icons.list_alt), label: 'Herd'),
-        NavigationDestination(icon: Icon(Icons.water_drop_outlined), selectedIcon: Icon(Icons.water_drop), label: 'Milk'),
+        NavigationDestination(
+          icon: Icon(Icons.water_drop_outlined),
+          selectedIcon: Icon(Icons.water_drop),
+          label: 'Milk',
+        ),
         NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
       ],
     ),

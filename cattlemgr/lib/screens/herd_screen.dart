@@ -10,9 +10,12 @@ import 'cattle_screen.dart';
 
 /// Herd list. With [only], shows just those stages (opened from a home count).
 class HerdScreen extends StatefulWidget {
-  const HerdScreen({this.only, super.key});
+  const HerdScreen({this.only, this.ward, super.key});
 
   final Set<String>? only;
+
+  /// Start filtered to this ward (opened from a home ward row).
+  final String? ward;
 
   @override
   State<HerdScreen> createState() => _HerdScreenState();
@@ -21,6 +24,7 @@ class HerdScreen extends StatefulWidget {
 class _HerdScreenState extends State<HerdScreen> {
   String _search = '';
   String? _stage;
+  late String? _ward = widget.ward;
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +33,7 @@ class _HerdScreenState extends State<HerdScreen> {
     final list = farm.herd.where((c) {
       if (widget.only != null && !widget.only!.contains(c.stage)) return false;
       if (_stage != null && c.stage != _stage) return false;
+      if (_ward != null && c.ward != _ward) return false;
       if (q.isEmpty) return true;
       return c.name.toLowerCase().contains(q) || (c.tag ?? '') == q;
     }).toList();
@@ -62,6 +67,25 @@ class _HerdScreenState extends State<HerdScreen> {
             ],
           ),
         ),
+        SizedBox(
+          height: 44,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              for (final w in wards)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: FilterChip(
+                    avatar: Icon(Icons.local_hospital, size: 18, color: w.color),
+                    label: Text('${w.label} (${farm.wardCount(w.key)})', style: const TextStyle(fontSize: 15)),
+                    selected: _ward == w.key,
+                    onSelected: (on) => setState(() => _ward = on ? w.key : null),
+                  ),
+                ),
+            ],
+          ),
+        ),
         Expanded(
           child: list.isEmpty
               ? const Center(child: Text('No cattle', style: TextStyle(fontSize: 17)))
@@ -90,10 +114,13 @@ class _Row extends StatelessWidget {
     if (pregnantStages.contains(c.stage) && c.dueDate != null) note = 'Due ${displayDate(c.dueDate)}';
     if (note == null && !c.isCow && c.dob != null) note = ageLabel(c.dob);
     return ListTile(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute<void>(builder: (_) => CattleScreen(cattleId: c.id!)),
-      ),
+      onLongPress: () async {
+        final w = await pickWard(context, current: c.ward);
+        if (w != null && context.mounted) {
+          await context.read<FarmController>().setWard(c.id!, w.isEmpty ? null : w);
+        }
+      },
+      onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => CattleScreen(cattleId: c.id!))),
       title: Row(
         children: [
           Flexible(
@@ -114,7 +141,14 @@ class _Row extends StatelessWidget {
             ),
         ],
       ),
-      subtitle: note == null ? null : Text(note, style: const TextStyle(fontSize: 15)),
+      subtitle: note == null && c.ward == null
+          ? null
+          : Row(
+              children: [
+                if (c.ward != null) Padding(padding: const EdgeInsets.only(right: 8), child: WardChip(c.ward!)),
+                if (note != null) Flexible(child: Text(note, style: const TextStyle(fontSize: 15))),
+              ],
+            ),
       trailing: StageChip(c.stage),
     );
   }

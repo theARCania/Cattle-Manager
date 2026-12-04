@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../data/farm_controller.dart';
 import '../models/cattle.dart';
 import '../models/stages.dart';
+import '../utils/date_formatting.dart';
 import '../widgets/common.dart';
 
 /// Add or edit an animal with the same fields as the sheet.
@@ -36,6 +37,7 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final farm = context.read<FarmController>();
     final breeding = aiStages.contains(_stage) || pregnantStages.contains(_stage);
     const gap = SizedBox(height: 12);
     return Scaffold(
@@ -43,7 +45,10 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          TextField(controller: _name, decoration: const InputDecoration(labelText: 'Name')),
+          TextField(
+            controller: _name,
+            decoration: const InputDecoration(labelText: 'Name'),
+          ),
           gap,
           TextField(
             controller: _tag,
@@ -69,14 +74,14 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
             gap,
             DateField(label: 'Due Date', value: _dueDate, onChanged: (v) => setState(() => _dueDate = v)),
             gap,
-            TextField(controller: _bull, decoration: const InputDecoration(labelText: 'Ai/Bull')),
+            SuggestField(controller: _bull, label: 'Ai/Bull', options: farm.bullNames),
           ],
           gap,
           DateField(label: 'D.O.B', value: _dob, onChanged: (v) => setState(() => _dob = v)),
           gap,
-          TextField(controller: _mother, decoration: const InputDecoration(labelText: 'Mother')),
+          SuggestField(controller: _mother, label: 'Mother', options: farm.motherNames),
           gap,
-          TextField(controller: _father, decoration: const InputDecoration(labelText: 'Father')),
+          SuggestField(controller: _father, label: 'Father', options: farm.bullNames),
           gap,
           TextField(
             controller: _lact,
@@ -86,15 +91,32 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
           gap,
           DateField(label: 'Lact. Date', value: _lactDate, onChanged: (v) => setState(() => _lactDate = v)),
           gap,
-          TextField(controller: _comments, maxLines: 2, decoration: const InputDecoration(labelText: 'Comments')),
+          TextField(
+            controller: _comments,
+            maxLines: 2,
+            decoration: const InputDecoration(labelText: 'Comments'),
+          ),
           const SizedBox(height: 20),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
             onPressed: _save,
             child: const Text('Save', style: TextStyle(fontSize: 18)),
           ),
+          if (!_isNew && !_old.isSold) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+                foregroundColor: const Color(0xFFB3261E),
+                textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+              ),
+              onPressed: _sell,
+              icon: const Icon(Icons.sell_outlined),
+              label: Text(_old.sellLabel),
+            ),
+          ],
           if (!_isNew) ...[
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             TextButton(
               onPressed: _delete,
               style: TextButton.styleFrom(foregroundColor: Colors.red),
@@ -145,10 +167,50 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
         comments: _comments.text,
         soldDate: _old.soldDate,
         soldNote: _old.soldNote,
+        ward: _old.ward,
         sortOrder: _old.sortOrder,
       ),
     );
     if (mounted) Navigator.pop(context);
+  }
+
+  /// Moves the animal to Sold cattle with the sale date.
+  Future<void> _sell() async {
+    var date = today();
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text('${_old.sellLabel}: ${_old.displayName}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DateField(
+                label: 'Date of sale',
+                value: isoDate(date),
+                onChanged: (v) => setLocal(() => date = DateTime.tryParse(v ?? '') ?? date),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: note,
+                decoration: const InputDecoration(labelText: 'Note (optional)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sell')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final nav = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await context.read<FarmController>().sell(_old.id!, date, note.text);
+    messenger.showSnackBar(SnackBar(content: Text('${_old.displayName} moved to Sold cattle.')));
+    nav.popUntil((route) => route.isFirst);
   }
 
   Future<void> _delete() async {
