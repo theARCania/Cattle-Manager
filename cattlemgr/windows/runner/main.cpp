@@ -37,7 +37,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       static_cast<int>((work.bottom - work.top) / scale) - 8;
   Win32Window::Point origin(10, 0);
   Win32Window::Size size(440, max_height < 860 ? max_height : 860);
-  if (!window.Create(L"Cattle Manager", origin, size)) {
+  if (!window.Create(L"Krishna Gir Gaushala", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

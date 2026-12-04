@@ -50,7 +50,7 @@ class _CattleManagerAppState extends State<CattleManagerApp> {
     const green = Color(0xFF2E6B3F);
     final farm = _farm;
     return MaterialApp(
-      title: 'Cattle Manager',
+      title: 'Krishna Gir Gaushala',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -147,11 +147,24 @@ class _ShellState extends State<_Shell> {
     );
   }
 
-  static const _titles = ['Cattle', 'Herd', 'Milk', 'More'];
+  static const _titles = ['Krishna Gir Gaushala', 'Herd', 'Milk', 'More'];
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(_titles[_tab])),
+    appBar: AppBar(
+      title: Row(
+        children: [
+          if (_tab == 0) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset('assets/images/logo.png', width: 44, height: 44),
+            ),
+            const SizedBox(width: 10),
+          ],
+          Flexible(child: Text(_titles[_tab], overflow: TextOverflow.ellipsis)),
+        ],
+      ),
+    ),
     body: IndexedStack(index: _tab, children: const [HomeScreen(), HerdScreen(), MilkScreen(), MoreScreen()]),
     floatingActionButton: _tab == 1 ? _addButton(context) : null,
     bottomNavigationBar: NavigationBar(

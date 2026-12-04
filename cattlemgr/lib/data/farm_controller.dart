@@ -190,7 +190,7 @@ class FarmController extends ChangeNotifier {
   Future<void> restoreJson(String text) async {
     final data = jsonDecode(text);
     if (data is! Map<String, Object?> || data['format'] != 'cattle-manager-v2') {
-      throw const FormatException('This is not a Cattle Manager backup file.');
+      throw const FormatException('This is not a Krishna Gir Gaushala backup file.');
     }
     await _run(() => db.restoreAll(data));
   }

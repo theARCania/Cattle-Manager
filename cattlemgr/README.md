@@ -1,4 +1,4 @@
-# Cattle Manager
+# Krishna Gir Gaushala
 
 An Android-first, offline dairy (milking and breeding) herd manager for a Gir herd, built with Flutter. Farm records are stored locally in SQLite; the app does not require an account or network connection.
 
