@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' show databaseFactoryFfi, sqfliteFfiInit;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -22,7 +25,16 @@ class FarmDatabase {
   static const _tables = ['cattle', 'breeding', 'daily_milk', 'weekly_milk', 'health'];
 
   static Future<FarmDatabase> open() async {
-    final dir = await getApplicationDocumentsDirectory();
+    // Windows/Linux have no native sqflite; use the bundled SQLite via FFI and
+    // keep the file in AppData rather than the user's Documents folder.
+    final desktop = Platform.isWindows || Platform.isLinux;
+    if (desktop) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    }
+    final dir = desktop
+        ? await getApplicationSupportDirectory()
+        : await getApplicationDocumentsDirectory();
     return FarmDatabase(
       await openDatabase(
         p.join(dir.path, 'cattle_v2.db'),

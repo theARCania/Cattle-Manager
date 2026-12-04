@@ -42,7 +42,13 @@ class MoreScreen extends StatelessWidget {
     );
   }
 
+  /// Phone: share sheet (WhatsApp, Drive…). Laptop: a normal "Save as" dialog.
   Future<void> _share(BuildContext context, String name, String text) async {
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      final saved = await FilePicker.saveFile(fileName: name, bytes: utf8.encode(text));
+      if (saved != null && context.mounted) toast(context, 'Saved $name');
+      return;
+    }
     final dir = await getTemporaryDirectory();
     final path = p.join(dir.path, name);
     await File(path).writeAsString(text, flush: true);

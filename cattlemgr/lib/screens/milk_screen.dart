@@ -46,7 +46,7 @@ class _MilkScreenState extends State<MilkScreen> {
             MaterialPageRoute<void>(builder: (_) => const WeeklyMilkScreen()),
           ),
           icon: const Icon(Icons.calendar_view_week),
-          label: const Text('Sunday cow-wise entry'),
+          label: const Text('Cow Wise Entry'),
         ),
         const SizedBox(height: 20),
         const Text('Daily total milk', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
@@ -177,7 +177,7 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
   Widget build(BuildContext context) {
     final cows = context.watch<FarmController>().herd.where((c) => c.isMilking).toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('Sunday milk')),
+      appBar: AppBar(title: const Text('Cow Wise Entry')),
       body: Column(
         children: [
           Padding(

@@ -68,8 +68,13 @@ class _CattleManagerAppState extends State<CattleManagerApp> {
           labelStyle: TextStyle(fontSize: 16),
         ),
       ),
+      // The provider must sit above the Navigator (not inside `home`), or every
+      // pushed screen — cow card, Add, Cow Wise Entry — can't find it.
+      builder: (context, child) => farm == null
+          ? child!
+          : ChangeNotifierProvider.value(value: farm, child: child),
       home: farm != null
-          ? ChangeNotifierProvider.value(value: farm, child: const _Shell())
+          ? const _Shell()
           : _error != null
           ? Scaffold(
               body: Center(

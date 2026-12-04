@@ -146,6 +146,77 @@ void main() {
     expect(CattleCsv.parse(farm.exportCsv()).single.cattle.aiDate, '2026-10-18');
   });
 
+  group('screens opened from the shell', () {
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<FarmController> start(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.5;
+      addTearDown(tester.view.reset);
+      final farm = (await tester.runAsync(
+        () => _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\nKajal,3,Milk-Ai,18/10/26,01/01/27,,Keshav.1,,,,4,03/10/26\n'),
+      ))!;
+      await tester.pumpWidget(CattleManagerApp(controller: farm));
+      await settle(tester);
+      return farm;
+    }
+
+    testWidgets('cow card opens from the herd list', (tester) async {
+      await start(tester);
+      await tester.tap(find.text('Herd').last);
+      await settle(tester);
+      await tester.tap(find.text('Kajal'));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Check: Pregnant'), findsOneWidget);
+      expect(find.text('Sell Cow'), findsOneWidget);
+    });
+
+    testWidgets('a new cow can be added', (tester) async {
+      final farm = await start(tester);
+      await tester.tap(find.text('Herd').last);
+      await settle(tester);
+      await tester.tap(find.text('Add'));
+      await settle(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Nandini');
+      await tester.enterText(find.widgetWithText(TextField, 'Tag'), '200');
+      await tester.ensureVisible(find.text('Save'));
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(farm.herd.map((c) => c.name), contains('Nandini'));
+    });
+
+    testWidgets('Cow Wise Entry opens and saves', (tester) async {
+      final farm = await start(tester);
+      await tester.tap(find.text('Milk').last);
+      await settle(tester);
+      await tester.tap(find.text('Cow Wise Entry'));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      await tester.enterText(find.widgetWithText(TextField, 'M').first, '5');
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      final id = _id(farm, 'Gauri');
+      final rows = (await tester.runAsync(() => farm.db.weeklyMilkForCow(id)))!;
+      expect(rows.single['morning'], 5);
+    });
+
+    testWidgets('home count row opens its list', (tester) async {
+      await start(tester);
+      await tester.tap(find.text('Milking & AI'));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Kajal'), findsOneWidget);
+    });
+  });
+
   testWidgets('home shows the count table', (tester) async {
     final farm = await tester.runAsync(() => _farm('Gauri,7,Milk-Pr,,,,,,,,2,01/01/26\n'));
     await tester.pumpWidget(CattleManagerApp(controller: farm));
