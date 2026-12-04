@@ -1,6 +1,6 @@
 # Cattle Manager
 
-An Android-first, offline cattle and dairy herd manager built with Flutter. Farm records are stored locally in SQLite; the app does not require an account or network connection.
+An Android-first, offline dairy (milking and breeding) herd manager for a Gir herd, built with Flutter. Farm records are stored locally in SQLite; the app does not require an account or network connection.
 
 ## Run and build
 
@@ -18,8 +18,10 @@ The release APK is written to `build/app/outputs/flutter-apk/app-release.apk`. T
 
 ## First launch and data
 
-The app seeds its local database from `assets/data/cattle_manager_normalized_import.csv` on first launch. That supplied file contains 65 cattle records, including untagged and sold animals. Seed completion is recorded locally so clearing the herd does not silently re-import it on the next launch.
+On first launch the app seeds its local database (`cattle_v2.db`) from `assets/data/herd.csv`, an export of the farm's Google Sheet (Name, Tag, Stage, AI Date, Check, Due Date, Ai/Bull, D.O.B, Mother, Father, Lact., Lact. Date). All cattle are Gir; sex comes from the stage (M-Wnr, M-Calf and Bull are male).
 
-The Data screen can import normalized `.csv` and `.xlsx` files, share an Excel workbook or cattle CSV, create and restore a full JSON backup, add sample Gir and Suvarna Kapila animals, or clear local records. The native Android file picker is used for import and the system share sheet is used for exported files.
+Screens: Home (Total Cattle Count), Herd, Milk (daily herd total plus Sunday cow-wise entry) and More (Sold cattle, backup and restore, CSV export in the sheet layout).
 
-Dates are stored as ISO calendar dates and displayed as `DD/MM/YYYY`.
+Breeding rules: Check = AI + 75 days, Due Date = AI + 285 days.
+
+Dates are stored as ISO calendar dates and displayed as `dd/MM/yy`, like the sheet.

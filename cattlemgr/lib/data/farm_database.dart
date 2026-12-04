@@ -4,624 +4,371 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/cattle.dart';
+import '../models/stages.dart';
+import '../utils/date_formatting.dart';
 import 'cattle_csv.dart';
 
-class FarmDatabase {
-  FarmDatabase(this.database);
+/// Days from AI to pregnancy check, and from AI to calving (from the sheet).
+const checkDays = 75;
+const dueDays = 285;
 
-  final Database database;
+const herdAsset = 'assets/data/herd.csv';
+
+class FarmDatabase {
+  FarmDatabase(this.db);
+
+  final Database db;
+
+  static const _tables = ['cattle', 'breeding', 'daily_milk', 'weekly_milk', 'health'];
 
   static Future<FarmDatabase> open() async {
-    final directory = await getApplicationDocumentsDirectory();
-    final database = await openDatabase(
-      p.join(directory.path, 'cattle_manager.db'),
-      version: 1,
-      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-      onCreate: _createSchema,
+    final dir = await getApplicationDocumentsDirectory();
+    return FarmDatabase(
+      await openDatabase(
+        p.join(dir.path, 'cattle_v2.db'),
+        version: 1,
+        onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+        onCreate: _create,
+      ),
     );
-    return FarmDatabase(database);
   }
 
-  static Future<FarmDatabase> openForTesting() async {
-    final database = await openDatabase(
+  static Future<FarmDatabase> openForTesting() async => FarmDatabase(
+    await openDatabase(
       inMemoryDatabasePath,
       version: 1,
+      singleInstance: false,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-      onCreate: _createSchema,
-    );
-    return FarmDatabase(database);
-  }
+      onCreate: _create,
+    ),
+  );
 
-  static Future<void> _createSchema(Database db, int version) async {
+  static Future<void> _create(Database db, int version) async {
     await db.execute('''
       CREATE TABLE cattle (
-        id TEXT PRIMARY KEY,
-        tag_number TEXT UNIQUE,
-        name TEXT NOT NULL,
-        gender TEXT NOT NULL DEFAULT 'F',
-        breed TEXT NOT NULL DEFAULT 'Gir',
-        life_stage TEXT NOT NULL DEFAULT 'Heifer',
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL DEFAULT '',
+        tag TEXT,
+        stage TEXT NOT NULL,
         dob TEXT,
-        approx_age_months INTEGER,
-        birth_type TEXT,
-        mother_tag TEXT,
-        father_tag_or_bull TEXT,
-        current_lactation_no INTEGER NOT NULL DEFAULT 0,
-        last_lactation_date TEXT,
-        dry_date TEXT,
-        sale_priority TEXT NOT NULL DEFAULT 'Normal',
-        sold_date TEXT,
-        sold_notes TEXT,
+        mother TEXT,
+        father TEXT,
+        lact_no INTEGER,
+        lact_date TEXT,
+        ai_date TEXT,
+        check_date TEXT,
+        due_date TEXT,
+        bull TEXT,
         comments TEXT,
-        latest_avg_liters REAL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )
-    ''');
-    await db.execute(
-      'CREATE INDEX cattle_name_index ON cattle(name COLLATE NOCASE)',
-    );
+        sold_date TEXT,
+        sold_note TEXT,
+        sort_order INTEGER NOT NULL DEFAULT 0
+      )''');
     await db.execute('''
-      CREATE TABLE breeding_records (
+      CREATE TABLE breeding (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        cattle_id TEXT NOT NULL REFERENCES cattle(id) ON DELETE CASCADE,
-        ovulation_date TEXT,
+        cattle_id INTEGER NOT NULL REFERENCES cattle(id) ON DELETE CASCADE,
         ai_date TEXT NOT NULL,
-        bull_or_ai_code TEXT,
-        pd_check_date TEXT,
-        check_result TEXT NOT NULL DEFAULT 'Pending',
-        expected_calving_date TEXT,
-        actual_calving_date TEXT,
-        calf_gender TEXT,
-        calf_name TEXT,
-        calf_tag TEXT,
-        delivery_comments TEXT,
-        UNIQUE(cattle_id, ai_date)
-      )
-    ''');
-    await db.execute(
-      'CREATE INDEX breeding_pd_date_index ON breeding_records(pd_check_date)',
-    );
+        bull TEXT,
+        check_date TEXT,
+        result TEXT NOT NULL DEFAULT 'Pending',
+        due_date TEXT,
+        calving_date TEXT
+      )''');
     await db.execute('''
-      CREATE TABLE milking_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        cattle_id TEXT NOT NULL REFERENCES cattle(id) ON DELETE CASCADE,
-        log_date TEXT NOT NULL,
-        am_liters REAL NOT NULL DEFAULT 0,
-        pm_liters REAL NOT NULL DEFAULT 0,
-        total_liters REAL NOT NULL DEFAULT 0,
-        remarks TEXT,
-        UNIQUE(cattle_id, log_date)
-      )
-    ''');
+      CREATE TABLE daily_milk (
+        date TEXT PRIMARY KEY,
+        morning REAL NOT NULL DEFAULT 0,
+        evening REAL NOT NULL DEFAULT 0
+      )''');
     await db.execute('''
-      CREATE TABLE medical_records (
+      CREATE TABLE weekly_milk (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        cattle_id TEXT NOT NULL REFERENCES cattle(id) ON DELETE CASCADE,
-        record_type TEXT NOT NULL,
-        title TEXT NOT NULL,
-        record_date TEXT NOT NULL,
-        next_due_date TEXT,
+        cattle_id INTEGER NOT NULL REFERENCES cattle(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        morning REAL NOT NULL DEFAULT 0,
+        evening REAL NOT NULL DEFAULT 0,
+        UNIQUE(cattle_id, date)
+      )''');
+    await db.execute('''
+      CREATE TABLE health (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cattle_id INTEGER NOT NULL REFERENCES cattle(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        date TEXT NOT NULL,
+        next_due TEXT,
         notes TEXT
-      )
-    ''');
-    await db.execute(
-      'CREATE INDEX medical_due_date_index ON medical_records(next_due_date)',
-    );
-    await db.execute(
-      'CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
-    );
+      )''');
+    await db.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
   }
 
-  Future<void> seedFirstRun() async {
-    final seeded = await database.query(
-      'app_settings',
-      where: 'key = ?',
-      whereArgs: ['initial_herd_seeded'],
-      limit: 1,
-    );
-    if (seeded.isNotEmpty) return;
+  // ---------------------------------------------------------------- seeding
 
-    final csv = await rootBundle.loadString(
-      'assets/data/cattle_manager_normalized_import.csv',
-    );
-    final records = CattleCsv.parse(csv);
-    if (records.isEmpty) {
-      throw StateError('The bundled cattle import file contains no records.');
-    }
-    await importRecords(records);
-    await database.insert('app_settings', {
-      'key': 'initial_herd_seeded',
-      'value': 'true',
-    });
+  Future<void> seedFirstRun({String? csvOverride}) async {
+    final done = await db.query('settings', where: "key = 'seeded'");
+    if (done.isNotEmpty) return;
+    final text = csvOverride ?? await rootBundle.loadString(herdAsset);
+    await importSheet(CattleCsv.parse(text));
+    await db.insert('settings', {'key': 'seeded', 'value': '1'});
   }
 
-  Future<int> importRecords(List<Map<String, Object?>> records) async {
-    var imported = 0;
-    await database.transaction((txn) async {
-      for (final record in records) {
-        final id = record['id']! as String;
-        final values = <String, Object?>{
-          for (final key in const [
-            'id',
-            'tag_number',
-            'name',
-            'gender',
-            'breed',
-            'life_stage',
-            'dob',
-            'approx_age_months',
-            'birth_type',
-            'mother_tag',
-            'father_tag_or_bull',
-            'current_lactation_no',
-            'last_lactation_date',
-            'dry_date',
-            'sale_priority',
-            'sold_date',
-            'sold_notes',
-            'comments',
-          ])
-            key: record[key],
-          'latest_avg_liters':
-              record['latest_avg_liters'] ?? record['latest_total_avg_liters'],
-          'updated_at': DateTime.now().toIso8601String(),
-        };
-        final current = await txn.query(
-          'cattle',
-          columns: ['id'],
-          where: 'id = ?',
-          whereArgs: [id],
-          limit: 1,
-        );
-        if (current.isEmpty) {
-          values['created_at'] = DateTime.now().toIso8601String();
-          await txn.insert('cattle', values);
-        } else {
-          values.remove('id');
-          await txn.update('cattle', values, where: 'id = ?', whereArgs: [id]);
-        }
-
-        final aiDate = record['ai_date'] as String?;
-        if (aiDate != null) {
-          await txn.insert('breeding_records', {
+  Future<void> importSheet(List<SheetRow> rows) async {
+    await db.transaction((txn) async {
+      for (final row in rows) {
+        final c = row.cattle;
+        final id = await txn.insert('cattle', c.toMap());
+        if (c.aiDate != null) {
+          await txn.insert('breeding', {
             'cattle_id': id,
-            'ai_date': aiDate,
-            'bull_or_ai_code': record['bull_or_ai_code'],
-            'pd_check_date': record['pd_check_date'],
-            'check_result': record['check_result'] ?? 'Pending',
-            'expected_calving_date': record['expected_calving_date'],
-          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            'ai_date': c.aiDate,
+            'bull': c.bull,
+            'check_date': c.checkDate,
+            'result': pregnantStages.contains(c.stage) || c.dueDate != null
+                ? 'Pregnant'
+                : 'Pending',
+            'due_date': c.dueDate,
+          });
         }
-        imported++;
+        if (row.vax != null || row.vaxDate != null) {
+          await txn.insert('health', {
+            'cattle_id': id,
+            'type': 'Vaccination',
+            'date': row.vaxDate ?? isoDate(today()),
+            'notes': row.vax,
+          });
+        }
       }
     });
-    return imported;
   }
 
-  Future<List<Cattle>> getCattle() async {
-    final rows = await database.rawQuery('''
-      SELECT cattle.*,
-        COALESCE((SELECT total_liters FROM milking_logs
-         WHERE cattle_id = cattle.id ORDER BY log_date DESC LIMIT 1),
-         cattle.latest_avg_liters)
-         AS latest_milk_liters
-      FROM cattle
-      ORDER BY CASE WHEN tag_number IS NULL THEN 1 ELSE 0 END,
-        CAST(tag_number AS INTEGER), name COLLATE NOCASE
-    ''');
-    return rows.map(Cattle.fromMap).toList();
-  }
+  // ----------------------------------------------------------------- cattle
 
-  Future<Cattle?> getCattleById(String id) async {
-    final rows = await database.query(
-      'cattle',
-      where: 'id = ?',
-      whereArgs: [id],
-      limit: 1,
-    );
+  Future<List<Cattle>> allCattle() async =>
+      (await db.query('cattle', orderBy: 'sort_order, id')).map(Cattle.fromMap).toList();
+
+  Future<Cattle?> cattleById(int id) async {
+    final rows = await db.query('cattle', where: 'id = ?', whereArgs: [id]);
     return rows.isEmpty ? null : Cattle.fromMap(rows.first);
   }
 
-  Future<void> saveCattle(Cattle cattle) async {
-    final map = cattle.toMap();
-    final existing = await database.query(
-      'cattle',
-      columns: ['id'],
-      where: 'id = ?',
-      whereArgs: [cattle.id],
-      limit: 1,
-    );
-    if (existing.isEmpty) {
-      map['created_at'] = DateTime.now().toIso8601String();
-      await database.insert('cattle', map);
-    } else {
-      map.remove('id');
-      await database.update(
-        'cattle',
-        map,
-        where: 'id = ?',
-        whereArgs: [cattle.id],
-      );
+  Future<int> saveCattle(Cattle c) async {
+    if (c.id == null) {
+      final map = c.toMap();
+      final max = await db.rawQuery('SELECT MAX(sort_order) AS m FROM cattle');
+      map['sort_order'] = ((max.first['m'] as num?)?.toInt() ?? 0) + 1;
+      return db.insert('cattle', map);
     }
+    await db.update('cattle', c.toMap(), where: 'id = ?', whereArgs: [c.id]);
+    return c.id!;
   }
 
-  Future<List<Map<String, Object?>>> getBreedingRecords(String cattleId) =>
-      database.query(
-        'breeding_records',
-        where: 'cattle_id = ?',
-        whereArgs: [cattleId],
-        orderBy: 'ai_date DESC',
-      );
+  Future<void> deleteCattle(int id) =>
+      db.delete('cattle', where: 'id = ?', whereArgs: [id]);
 
-  Future<int> recordAi({
-    required String cattleId,
-    required String aiDate,
-    required String bull,
-    required String pdDate,
-  }) async {
-    return database.transaction((txn) async {
-      final cattle = await txn.query(
-        'cattle',
-        columns: ['life_stage'],
-        where: 'id = ?',
-        whereArgs: [cattleId],
-        limit: 1,
-      );
-      if (cattle.isEmpty) throw StateError('Animal no longer exists.');
-      final duplicate = await txn.query(
-        'breeding_records',
-        columns: ['id'],
-        where: 'cattle_id = ? AND ai_date = ?',
-        whereArgs: [cattleId, aiDate],
-        limit: 1,
-      );
-      if (duplicate.isNotEmpty) {
-        throw const FormatException(
-          'An AI record already exists for this animal on this date.',
-        );
-      }
-      final oldStage = cattle.first['life_stage']! as String;
-      final newStage = oldStage.startsWith('Milking') ? 'Milking-AI' : 'Dry-AI';
-      final id = await txn.insert('breeding_records', {
-        'cattle_id': cattleId,
-        'ai_date': aiDate,
-        'bull_or_ai_code': bull,
-        'pd_check_date': pdDate,
-      });
-      await txn.update(
-        'cattle',
-        {
-          'life_stage': newStage,
-          'updated_at': DateTime.now().toIso8601String(),
-        },
-        where: 'id = ?',
-        whereArgs: [cattleId],
-      );
-      return id;
-    });
-  }
+  Future<void> setStage(int id, String stage) =>
+      db.update('cattle', {'stage': stage}, where: 'id = ?', whereArgs: [id]);
 
-  Future<void> recordPdResult({
-    required int recordId,
-    required String result,
-    required String? expectedCalvingDate,
-  }) async {
-    await database.transaction((txn) async {
-      final records = await txn.query(
-        'breeding_records',
-        columns: ['cattle_id'],
-        where: 'id = ?',
-        whereArgs: [recordId],
-        limit: 1,
-      );
-      if (records.isEmpty) {
-        throw StateError('Breeding record no longer exists.');
-      }
-      final cattleId = records.first['cattle_id']! as String;
-      final cattle = await txn.query(
-        'cattle',
-        columns: ['life_stage', 'current_lactation_no'],
-        where: 'id = ?',
-        whereArgs: [cattleId],
-        limit: 1,
-      );
-      final oldStage = cattle.first['life_stage']! as String;
-      final lactationNo =
-          (cattle.first['current_lactation_no'] as num?)?.toInt() ?? 0;
-      final isMilking = oldStage.startsWith('Milking');
-      final stage = result == 'Pregnant'
-          ? (isMilking ? 'Milking-Pregnant' : 'Dry-Pregnant')
-          : (isMilking ? 'Milking' : (lactationNo == 0 ? 'Heifer' : 'Dry'));
-      await txn.update(
-        'breeding_records',
-        {'check_result': result, 'expected_calving_date': expectedCalvingDate},
-        where: 'id = ?',
-        whereArgs: [recordId],
-      );
-      await txn.update(
-        'cattle',
-        {'life_stage': stage, 'updated_at': DateTime.now().toIso8601String()},
-        where: 'id = ?',
-        whereArgs: [cattleId],
-      );
-    });
-  }
-
-  Future<void> recordCalving({
-    required int recordId,
-    required String actualDate,
-    required String? calfGender,
-    required String? calfName,
-    required String? calfTag,
-    required String? comments,
-  }) async {
-    await database.transaction((txn) async {
-      final records = await txn.query(
-        'breeding_records',
-        columns: ['cattle_id'],
-        where: 'id = ?',
-        whereArgs: [recordId],
-        limit: 1,
-      );
-      if (records.isEmpty) {
-        throw StateError('Breeding record no longer exists.');
-      }
-      final cattleId = records.first['cattle_id']! as String;
-      await txn.update(
-        'breeding_records',
-        {
-          'actual_calving_date': actualDate,
-          'calf_gender': calfGender,
-          'calf_name': calfName,
-          'calf_tag': calfTag,
-          'delivery_comments': comments,
-        },
-        where: 'id = ?',
-        whereArgs: [recordId],
-      );
-      await txn.rawUpdate(
-        '''
-        UPDATE cattle
-        SET current_lactation_no = current_lactation_no + 1,
-            last_lactation_date = ?, life_stage = 'Milking', updated_at = ?
-        WHERE id = ?
-        ''',
-        [actualDate, DateTime.now().toIso8601String(), cattleId],
-      );
-    });
-  }
-
-  Future<List<Map<String, Object?>>> getMilkingLogs(String cattleId) =>
-      database.query(
-        'milking_logs',
-        where: 'cattle_id = ?',
-        whereArgs: [cattleId],
-        orderBy: 'log_date DESC',
-        limit: 60,
-      );
-
-  Future<void> saveMilkingLogs({
-    required String date,
-    required Map<String, ({double am, double pm})> entries,
-  }) async {
-    await database.transaction((txn) async {
-      for (final entry in entries.entries) {
-        await txn.insert('milking_logs', {
-          'cattle_id': entry.key,
-          'log_date': date,
-          'am_liters': entry.value.am,
-          'pm_liters': entry.value.pm,
-          'total_liters': entry.value.am + entry.value.pm,
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-    });
-  }
-
-  Future<List<Map<String, Object?>>> getMedicalRecords(String cattleId) =>
-      database.query(
-        'medical_records',
-        where: 'cattle_id = ?',
-        whereArgs: [cattleId],
-        orderBy: 'record_date DESC',
-      );
-
-  Future<void> addMedicalRecord({
-    required String cattleId,
-    required String type,
-    required String title,
-    required String date,
-    required String? nextDueDate,
-    required String? notes,
-  }) => addMedicalRecordsBatch(
-    cattleIds: [cattleId],
-    type: type,
-    title: title,
-    date: date,
-    nextDueDate: nextDueDate,
-    notes: notes,
+  Future<void> sell(int id, String date, String? note) => db.update(
+    'cattle',
+    {'sold_date': date, 'sold_note': (note?.trim().isEmpty ?? true) ? null : note!.trim()},
+    where: 'id = ?',
+    whereArgs: [id],
   );
 
-  Future<void> addMedicalRecordsBatch({
-    required Iterable<String> cattleIds,
-    required String type,
-    required String title,
-    required String date,
-    required String? nextDueDate,
-    required String? notes,
-  }) async {
-    await database.transaction((txn) async {
-      for (final cattleId in cattleIds) {
-        await txn.insert('medical_records', {
-          'cattle_id': cattleId,
-          'record_type': type,
-          'title': title,
-          'record_date': date,
-          'next_due_date': nextDueDate,
-          'notes': notes,
-        });
-      }
+  Future<void> undoSale(int id) => db.update(
+    'cattle',
+    {'sold_date': null, 'sold_note': null},
+    where: 'id = ?',
+    whereArgs: [id],
+  );
+
+  // --------------------------------------------------------------- breeding
+
+  Future<void> logAi(int id, String aiDate, String bullName) async {
+    await db.transaction((txn) async {
+      final c = Cattle.fromMap((await txn.query('cattle', where: 'id = ?', whereArgs: [id])).first);
+      final check = addDays(aiDate, checkDays);
+      await txn.update(
+        'cattle',
+        {
+          'stage': c.isMilking ? milkAi : dryAi,
+          'ai_date': aiDate,
+          'check_date': check,
+          'due_date': null,
+          'bull': bullName.trim(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await txn.insert('breeding', {
+        'cattle_id': id,
+        'ai_date': aiDate,
+        'bull': bullName.trim(),
+        'check_date': check,
+      });
     });
   }
 
-  Future<List<Map<String, Object?>>> getUpcomingAlerts(DateTime now) async {
-    final through14 = _isoDate(now.add(const Duration(days: 14)));
-    final through30 = _isoDate(now.add(const Duration(days: 30)));
-    final through60 = _isoDate(now.add(const Duration(days: 60)));
-    final breeding = await database.rawQuery(
-      '''
-      SELECT breeding_records.*, cattle.name, cattle.tag_number,
-        'Pregnancy check' AS alert_type,
-        breeding_records.pd_check_date AS sort_date
-      FROM breeding_records JOIN cattle ON cattle.id = breeding_records.cattle_id
-      WHERE cattle.life_stage NOT IN ('Sold', 'Deceased')
-        AND breeding_records.check_result = 'Pending'
-        AND breeding_records.pd_check_date IS NOT NULL
-        AND breeding_records.pd_check_date <= ?
-      UNION ALL
-      SELECT breeding_records.*, cattle.name, cattle.tag_number,
-        'Expected calving' AS alert_type,
-        breeding_records.expected_calving_date AS sort_date
-      FROM breeding_records JOIN cattle ON cattle.id = breeding_records.cattle_id
-      WHERE cattle.life_stage NOT IN ('Sold', 'Deceased')
-        AND breeding_records.check_result = 'Pregnant'
-        AND breeding_records.actual_calving_date IS NULL
-        AND breeding_records.expected_calving_date IS NOT NULL
-        AND breeding_records.expected_calving_date <= ?
-      UNION ALL
-      SELECT breeding_records.*, cattle.name, cattle.tag_number,
-        'Dry-off reminder' AS alert_type,
-        breeding_records.expected_calving_date AS sort_date
-      FROM breeding_records JOIN cattle ON cattle.id = breeding_records.cattle_id
-      WHERE cattle.life_stage = 'Milking-Pregnant'
-        AND breeding_records.check_result = 'Pregnant'
-        AND breeding_records.actual_calving_date IS NULL
-        AND breeding_records.expected_calving_date IS NOT NULL
-        AND breeding_records.expected_calving_date > ?
-        AND breeding_records.expected_calving_date <= ?
-      ''',
-      [through14, through30, through30, through60],
-    );
-    final medical = await database.rawQuery(
-      '''
-      SELECT medical_records.*, cattle.name, cattle.tag_number,
-        'Medical due' AS alert_type,
-        medical_records.next_due_date AS sort_date
-      FROM medical_records JOIN cattle ON cattle.id = medical_records.cattle_id
-      WHERE cattle.life_stage NOT IN ('Sold', 'Deceased')
-        AND medical_records.next_due_date IS NOT NULL
-        AND medical_records.next_due_date <= ?
-      ''',
-      [through30],
-    );
-    final combined = [...breeding, ...medical];
-    combined.sort(
-      (a, b) => ((a['sort_date'] as String?) ?? '').compareTo(
-        (b['sort_date'] as String?) ?? '',
-      ),
-    );
-    return combined;
-  }
-
-  Future<Map<String, List<Map<String, Object?>>>> exportTables() async {
-    final results = <String, List<Map<String, Object?>>>{};
-    for (final table in const [
-      'cattle',
-      'breeding_records',
-      'milking_logs',
-      'medical_records',
-    ]) {
-      results[table] = await database.query(table);
-    }
-    return results;
-  }
-
-  Future<void> restoreTables(Map<String, Object?> backup) async {
-    final allowed = const [
-      'cattle',
-      'breeding_records',
-      'milking_logs',
-      'medical_records',
-    ];
-    await database.transaction((txn) async {
-      for (final table in allowed.reversed) {
-        await txn.delete(table);
+  Future<void> checkResult(int id, {required bool pregnant}) async {
+    await db.transaction((txn) async {
+      final c = Cattle.fromMap((await txn.query('cattle', where: 'id = ?', whereArgs: [id])).first);
+      final String stage;
+      String? due;
+      if (pregnant) {
+        stage = c.isMilking ? milkPr : dryPr;
+        due = c.aiDate == null ? null : addDays(c.aiDate!, dueDays);
+      } else if (c.isMilking) {
+        stage = milking;
+      } else {
+        final neverCalved = (c.lactNo ?? 0) == 0 && c.lactDate == null;
+        stage = neverCalved ? heifer : dry;
       }
-      for (final table in allowed) {
-        final rows = backup[table];
-        if (rows is! List) {
-          throw const FormatException('Backup is missing a database table.');
-        }
-        for (final row in rows) {
-          if (row is! Map) {
-            throw const FormatException('Backup contains an invalid row.');
-          }
-          await txn.insert(
-            table,
-            Map<String, Object?>.from(row),
-            conflictAlgorithm: ConflictAlgorithm.abort,
-          );
-        }
-      }
-      await txn.insert('app_settings', {
-        'key': 'initial_herd_seeded',
-        'value': 'true',
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
-    });
-  }
-
-  Future<void> loadSampleHerd() async {
-    final samples = [
-      const Cattle(
-        id: 'SAMPLE-001',
-        tagNumber: 'S-01',
-        name: 'Gauri',
-        breed: 'Gir',
-        lifeStage: 'Milking',
-        currentLactationNo: 2,
-      ),
-      const Cattle(
-        id: 'SAMPLE-002',
-        tagNumber: 'S-02',
-        name: 'Kapila',
-        breed: 'Suvarna Kapila',
-        lifeStage: 'Heifer',
-      ),
-    ];
-    await database.transaction((txn) async {
-      for (final sample in samples) {
-        final map = sample.toMap()
-          ..['created_at'] = DateTime.now().toIso8601String();
-        await txn.insert(
-          'cattle',
-          map,
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+      await txn.update(
+        'cattle',
+        pregnant
+            ? {'stage': stage, 'due_date': due}
+            : {'stage': stage, 'ai_date': null, 'check_date': null, 'due_date': null, 'bull': null},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (c.aiDate != null) {
+        await txn.update(
+          'breeding',
+          {'result': pregnant ? 'Pregnant' : 'Empty', 'due_date': due},
+          where: 'cattle_id = ? AND ai_date = ?',
+          whereArgs: [id, c.aiDate],
         );
       }
-      await txn.insert('app_settings', {
-        'key': 'initial_herd_seeded',
-        'value': 'true',
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
     });
   }
 
-  Future<void> clearAllData() async {
-    await database.transaction((txn) async {
-      await txn.delete('medical_records');
-      await txn.delete('milking_logs');
-      await txn.delete('breeding_records');
-      await txn.delete('cattle');
-      await txn.insert('app_settings', {
-        'key': 'initial_herd_seeded',
-        'value': 'true',
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
+  /// Cow calved: Lact. +1, back to Milking, and the calf is added to the herd.
+  /// [calfStage] is F-Calf, M-Calf, or null when there is no live calf.
+  Future<int?> calved(int id, String date, {String? calfStage, String? calfName, String? calfTag}) async {
+    return db.transaction((txn) async {
+      final c = Cattle.fromMap((await txn.query('cattle', where: 'id = ?', whereArgs: [id])).first);
+      await txn.update(
+        'cattle',
+        {
+          'stage': milking,
+          'lact_no': (c.lactNo ?? 0) + 1,
+          'lact_date': date,
+          'ai_date': null,
+          'check_date': null,
+          'due_date': null,
+          'bull': null,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (c.aiDate != null) {
+        await txn.update(
+          'breeding',
+          {'calving_date': date, 'result': 'Pregnant'},
+          where: 'cattle_id = ? AND ai_date = ?',
+          whereArgs: [id, c.aiDate],
+        );
+      }
+      if (calfStage == null) return null;
+      final max = await txn.rawQuery('SELECT MAX(sort_order) AS m FROM cattle');
+      return txn.insert(
+        'cattle',
+        Cattle(
+          name: calfName?.trim() ?? '',
+          tag: calfTag,
+          stage: calfStage,
+          dob: date,
+          mother: c.name.trim().isEmpty ? c.tag : c.name,
+          father: c.bull,
+          sortOrder: ((max.first['m'] as num?)?.toInt() ?? 0) + 1,
+        ).toMap(),
+      );
     });
   }
 
-  Future<void> close() => database.close();
+  Future<List<Map<String, Object?>>> breedingHistory(int id) =>
+      db.query('breeding', where: 'cattle_id = ?', whereArgs: [id], orderBy: 'ai_date DESC');
 
-  static String _isoDate(DateTime date) =>
-      '${date.year.toString().padLeft(4, '0')}-'
-      '${date.month.toString().padLeft(2, '0')}-'
-      '${date.day.toString().padLeft(2, '0')}';
+  // ------------------------------------------------------------------- milk
+
+  Future<void> saveDailyMilk(String date, double morning, double evening) => db.insert(
+    'daily_milk',
+    {'date': date, 'morning': morning, 'evening': evening},
+    conflictAlgorithm: ConflictAlgorithm.replace,
+  );
+
+  Future<List<Map<String, Object?>>> dailyMilk({int limit = 30}) =>
+      db.query('daily_milk', orderBy: 'date DESC', limit: limit);
+
+  Future<void> saveWeeklyMilk(String date, Map<int, ({double morning, double evening})> entries) async {
+    await db.transaction((txn) async {
+      for (final e in entries.entries) {
+        await txn.insert(
+          'weekly_milk',
+          {'cattle_id': e.key, 'date': date, 'morning': e.value.morning, 'evening': e.value.evening},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<List<Map<String, Object?>>> weeklyMilkForDate(String date) =>
+      db.query('weekly_milk', where: 'date = ?', whereArgs: [date]);
+
+  Future<List<Map<String, Object?>>> weeklyMilkForCow(int id) =>
+      db.query('weekly_milk', where: 'cattle_id = ?', whereArgs: [id], orderBy: 'date DESC', limit: 12);
+
+  // ----------------------------------------------------------------- health
+
+  Future<void> addHealth(int id, String type, String date, String? nextDue, String? notes) =>
+      db.insert('health', {
+        'cattle_id': id,
+        'type': type,
+        'date': date,
+        'next_due': nextDue,
+        'notes': (notes?.trim().isEmpty ?? true) ? null : notes!.trim(),
+      });
+
+  Future<void> deleteHealth(int recordId) =>
+      db.delete('health', where: 'id = ?', whereArgs: [recordId]);
+
+  Future<List<Map<String, Object?>>> healthForCow(int id) =>
+      db.query('health', where: 'cattle_id = ?', whereArgs: [id], orderBy: 'date DESC');
+
+  /// Latest next-due date per cow and type, for the home reminders.
+  Future<List<Map<String, Object?>>> healthDue(String through) => db.rawQuery(
+    '''
+    SELECT h.*, c.name, c.tag FROM health h JOIN cattle c ON c.id = h.cattle_id
+    WHERE c.sold_date IS NULL AND h.next_due IS NOT NULL AND h.next_due <= ?
+      AND NOT EXISTS (SELECT 1 FROM health h2 WHERE h2.cattle_id = h.cattle_id
+        AND h2.type = h.type AND h2.date > h.date)
+    ORDER BY h.next_due''',
+    [through],
+  );
+
+  // ----------------------------------------------------------------- backup
+
+  Future<Map<String, Object?>> exportAll() async => {
+    for (final t in _tables) t: await db.query(t),
+  };
+
+  Future<void> restoreAll(Map<String, Object?> data) async {
+    for (final t in _tables) {
+      if (data[t] is! List) throw FormatException('Backup is missing "$t".');
+    }
+    await db.transaction((txn) async {
+      for (final t in _tables.reversed) {
+        await txn.delete(t);
+      }
+      for (final t in _tables) {
+        for (final row in data[t]! as List) {
+          await txn.insert(t, Map<String, Object?>.from(row as Map));
+        }
+      }
+      await txn.insert('settings', {'key': 'seeded', 'value': '1'},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+  }
+
+  Future<void> close() => db.close();
 }

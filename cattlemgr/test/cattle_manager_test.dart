@@ -4,291 +4,154 @@ import 'package:cattlemgr/data/cattle_csv.dart';
 import 'package:cattlemgr/data/farm_controller.dart';
 import 'package:cattlemgr/data/farm_database.dart';
 import 'package:cattlemgr/main.dart';
-import 'package:cattlemgr/models/cattle.dart';
+import 'package:cattlemgr/models/stages.dart';
+import 'package:cattlemgr/utils/date_formatting.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart' as sqflite;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+const _header = 'Name,Tag,Stage,AI Date,Check ,Due Date,Ai/Bull,D.O.B,Mother,Father,Lact.,Lact. Date\n';
+
+Future<FarmController> _farm(String rows) async {
+  final db = await FarmDatabase.openForTesting();
+  addTearDown(db.close);
+  await db.seedFirstRun(csvOverride: _header + rows);
+  final farm = FarmController(db);
+  await farm.refresh();
+  return farm;
+}
+
+int _id(FarmController farm, String name) => farm.herd.firstWhere((c) => c.name == name).id!;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
   sqflite.databaseFactory = databaseFactoryFfi;
 
-  test('bundled normalized CSV parses all 65 animals and untagged calves', () {
-    final csv = File('assets/data/cattle_manager_normalized_import.csv')
-        .readAsStringSync();
-    final records = CattleCsv.parse(csv);
-
-    expect(records.length, 65);
-    expect(records.where((row) => row['tag_number'] == null), isNotEmpty);
-    expect(records.first['dob'], isNull);
-    expect(records.firstWhere((row) => row['name'] == 'Kinjal')['id'], 'TAG-2');
+  test('bundled sheet seeds 125 animals and matches the Total Cattle Count', () async {
+    final csvText = File('assets/data/herd.csv').readAsStringSync();
+    final db = await FarmDatabase.openForTesting();
+    addTearDown(db.close);
+    await db.seedFirstRun(csvOverride: csvText);
+    final farm = FarmController(db);
+    await farm.refresh();
+    final counts = {for (final r in countRows) '${r.label}${r.warn ? '!' : ''}': farm.count(r.stages)};
+    expect(counts, {
+      'Milking': 27,
+      'Dry': 22,
+      'Cows': 49,
+      'Milking & Pregnant': 4,
+      'Dry & Pregnant': 17,
+      'Pregnant': 21,
+      'Milking & AI': 11,
+      'Dry & AI': 5,
+      'Dry!': 0,
+      'AI': 16,
+      'Heifers': 19,
+      'F - Weaners': 27,
+      'F - Calves': 11,
+      'M - Weaners': 0,
+      'M - Calves': 17,
+      'Bulls': 2,
+      'Total': 125,
+    });
+    final kajal = farm.herd.firstWhere((c) => c.name == 'Kajal');
+    expect(kajal.tag, '3');
+    expect(kajal.aiDate, '2026-10-18');
+    expect(kajal.checkDate, '2027-01-01');
+    expect(kajal.bull, 'Keshav.1');
+    expect(kajal.lactNo, 4);
+    expect(kajal.lactDate, '2026-10-03');
   });
 
-  test('CSV parser accepts Indian dates and rejects malformed dates', () {
-    final records = CattleCsv.parse(
-      'tag_number,name,dob\n8,Kaveri,04/11/2024\n',
-    );
-    expect(records.single['dob'], '2024-11-04');
-    expect(
-      () => CattleCsv.parse('tag_number,name,dob\n8,Kaveri,31/02/2024\n'),
-      throwsFormatException,
-    );
+  test('sheet dates and names are cleaned', () {
+    expect(parseSheetDate('21/10/26.'), '2026-10-21');
+    expect(parseSheetDate('4/1/2027'), '2027-01-04');
+    expect(parseSheetDate('31/02/26'), isNull);
+    expect(parseSheetDate(''), isNull);
+    final rows = CattleCsv.parse('${_header}Ananya ,96,milking,,,,,,,,3,30/09/26\n,,M-Calf,,,,,19/11/26,Toral,Keshav.1,,\n,,,,,,,,,,,\n');
+    expect(rows, hasLength(2));
+    expect(rows[0].cattle.name, 'Ananya');
+    expect(rows[0].cattle.stage, milking);
+    expect(rows[1].cattle.displayName, 'No name');
+    expect(rows[1].cattle.isMale, isTrue);
   });
 
-  test(
-    'first-run seeding imports source cattle and does not reseed after clear',
-    () async {
-      final database = await FarmDatabase.openForTesting();
-      addTearDown(database.close);
+  test('AI, check and calving follow the sheet rules', () async {
+    final farm = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\nNandi,8,Heifer,,,,,,,,,\n');
+    final gauri = _id(farm, 'Gauri');
+    await farm.logAi(gauri, DateTime(2026, 10, 18), 'Keshav.1');
+    var c = farm.byId(gauri)!;
+    expect(c.stage, milkAi);
+    expect(c.checkDate, '2027-01-01'); // +75 days, same as the sheet
+    await farm.checkResult(gauri, pregnant: true);
+    c = farm.byId(gauri)!;
+    expect(c.stage, milkPr);
+    expect(c.dueDate, addDays('2026-10-18', 285));
 
-      await database.seedFirstRun();
-      expect(await database.getCattle(), hasLength(65));
-      expect(await database.getBreedingRecords('TAG-53'), hasLength(1));
+    final calfId = await farm.calved(gauri, DateTime(2027, 7, 30), calfStage: fCalf, calfName: 'Gita');
+    c = farm.byId(gauri)!;
+    expect(c.stage, milking);
+    expect(c.lactNo, 3);
+    expect(c.lactDate, '2027-07-30');
+    expect(c.aiDate, isNull);
+    final calf = farm.byId(calfId!)!;
+    expect(calf.stage, fCalf);
+    expect(calf.mother, 'Gauri');
+    expect(calf.father, 'Keshav.1');
+    expect(calf.dob, '2027-07-30');
 
-      await database.seedFirstRun();
-      expect(await database.getCattle(), hasLength(65));
-
-      await database.clearAllData();
-      await database.seedFirstRun();
-      expect(await database.getCattle(), isEmpty);
-    },
-  );
-
-  test(
-    'AI, pregnancy diagnosis and calving update cattle stage and lactation',
-    () async {
-      final database = await FarmDatabase.openForTesting();
-      addTearDown(database.close);
-      final animal = const Cattle(
-        id: 'TEST-1',
-        tagNumber: 'T-1',
-        name: 'Test cow',
-        lifeStage: 'Milking',
-        currentLactationNo: 2,
-      );
-      await database.saveCattle(animal);
-      final controller = FarmController(database);
-      final aiDate = DateTime(2026, 1, 10);
-
-      await controller.logAi(
-        cattleId: animal.id,
-        aiDate: aiDate,
-        bull: 'Keshav.1',
-      );
-      expect(
-        (await database.getCattleById(animal.id))?.lifeStage,
-        'Milking-AI',
-      );
-      final records = await database.getBreedingRecords(animal.id);
-      expect(records.single['pd_check_date'], '2026-03-16');
-
-      await controller.logPdResult(
-        records.single['id']! as int,
-        'Pregnant',
-        aiDate,
-      );
-      expect(
-        (await database.getCattleById(animal.id))?.lifeStage,
-        'Milking-Pregnant',
-      );
-      final pregnant = (await database.getBreedingRecords(animal.id)).single;
-      expect(pregnant['expected_calving_date'], '2026-10-20');
-
-      await database.recordCalving(
-        recordId: pregnant['id']! as int,
-        actualDate: '2026-10-20',
-        calfGender: 'F',
-        calfName: 'New calf',
-        calfTag: null,
-        comments: null,
-      );
-      final afterCalving = await database.getCattleById(animal.id);
-      expect(afterCalving?.lifeStage, 'Milking');
-      expect(afterCalving?.currentLactationNo, 3);
-      expect(afterCalving?.lastLactationDate, '2026-10-20');
-    },
-  );
-
-  test(
-    'CSV import preserves latest milk liters and round-trips exported IDs',
-    () async {
-      final database = await FarmDatabase.openForTesting();
-      addTearDown(database.close);
-
-      await database.seedFirstRun();
-      final parvati = (await database.getCattle()).firstWhere(
-        (animal) => animal.id == 'TAG-53',
-      );
-      expect(parvati.latestMilkLiters, 4.2);
-
-      final roundTrip = CattleCsv.parse(
-        'id,tag_number,name,life_stage,latest_avg_liters\n'
-        'UNTAGGED-CALF-123,,Ganga,F-Calf,1.5\n',
-      );
-      await database.importRecords(roundTrip);
-      final ganga = await database.getCattleById('UNTAGGED-CALF-123');
-      expect(ganga?.name, 'Ganga');
-      expect(ganga?.latestMilkLiters, 1.5);
-    },
-  );
-
-  test(
-    'getUpcomingAlerts excludes sold cattle and orders alerts chronologically',
-    () async {
-      final database = await FarmDatabase.openForTesting();
-      addTearDown(database.close);
-
-      await database.saveCattle(
-        const Cattle(
-          id: 'SOLD-1',
-          tagNumber: 'S-1',
-          name: 'Sold Cow',
-          lifeStage: 'Sold',
-          salePriority: 'Sold',
-        ),
-      );
-      await database.database.insert('breeding_records', {
-        'cattle_id': 'SOLD-1',
-        'ai_date': '2026-01-01',
-        'bull_or_ai_code': 'Bull',
-        'pd_check_date': '2026-03-07',
-        'check_result': 'Pending',
-      });
-
-      await database.saveCattle(
-        const Cattle(
-          id: 'DRYOFF-1',
-          tagNumber: 'D-1',
-          name: 'DryOff Soon',
-          lifeStage: 'Milking-Pregnant',
-        ),
-      );
-      await database.database.insert('breeding_records', {
-        'cattle_id': 'DRYOFF-1',
-        'ai_date': '2025-07-01',
-        'bull_or_ai_code': 'Bull',
-        'pd_check_date': '2025-09-04',
-        'check_result': 'Pregnant',
-        'expected_calving_date': '2026-04-20',
-      });
-
-      await database.saveCattle(
-        const Cattle(
-          id: 'CALVE-1',
-          tagNumber: 'C-1',
-          name: 'Calving Soon',
-          lifeStage: 'Milking-Pregnant',
-        ),
-      );
-      await database.database.insert('breeding_records', {
-        'cattle_id': 'CALVE-1',
-        'ai_date': '2025-06-10',
-        'bull_or_ai_code': 'Bull',
-        'pd_check_date': '2025-08-14',
-        'check_result': 'Pregnant',
-        'expected_calving_date': '2026-03-25',
-      });
-
-      final alerts = await database.getUpcomingAlerts(DateTime(2026, 3, 1));
-      expect(alerts.where((a) => a['cattle_id'] == 'SOLD-1'), isEmpty);
-      expect(
-        alerts.where((a) => a['cattle_id'] == 'CALVE-1').single['alert_type'],
-        'Expected calving',
-      );
-      expect(
-        alerts.where((a) => a['cattle_id'] == 'DRYOFF-1').single['alert_type'],
-        'Dry-off reminder',
-      );
-      expect(alerts.map((a) => a['cattle_id']).toList(), [
-        'CALVE-1',
-        'DRYOFF-1',
-      ]);
-    },
-  );
-
-  test('heifer AI uses Dry-AI and reverts to Heifer on repeat PD', () async {
-    final database = await FarmDatabase.openForTesting();
-    addTearDown(database.close);
-    await database.saveCattle(
-      const Cattle(
-        id: 'HEIFER-1',
-        tagNumber: 'H-1',
-        name: 'Gori',
-        lifeStage: 'Heifer',
-        currentLactationNo: 0,
-      ),
-    );
-    final controller = FarmController(database);
-    final aiDate = DateTime(2026, 2, 1);
-
-    await controller.logAi(
-      cattleId: 'HEIFER-1',
-      aiDate: aiDate,
-      bull: 'Madhav',
-    );
-    expect((await database.getCattleById('HEIFER-1'))?.lifeStage, 'Dry-AI');
-
-    await expectLater(
-      () => controller.logAi(
-        cattleId: 'HEIFER-1',
-        aiDate: aiDate,
-        bull: 'Madhav',
-      ),
-      throwsFormatException,
-    );
-
-    final recordId =
-        (await database.getBreedingRecords('HEIFER-1')).single['id']! as int;
-    await controller.logPdResult(recordId, 'Not Pregnant / Repeat', aiDate);
-    expect((await database.getCattleById('HEIFER-1'))?.lifeStage, 'Heifer');
+    final nandi = _id(farm, 'Nandi');
+    await farm.logAi(nandi, DateTime(2026, 11, 1), 'Madhav');
+    expect(farm.byId(nandi)!.stage, dryAi);
+    await farm.checkResult(nandi, pregnant: false);
+    expect(farm.byId(nandi)!.stage, heifer);
+    expect(farm.byId(nandi)!.aiDate, isNull);
   });
 
-  testWidgets(
-    'tapping a cow opens AnimalProfileScreen and EditAnimalScreen without provider errors',
-    (tester) async {
-      final controller = await tester.runAsync(() async {
-        final database = await FarmDatabase.openForTesting();
-        addTearDown(() => database.close());
-        await database.saveCattle(
-          const Cattle(
-            id: 'TAG-53',
-            tagNumber: '53',
-            name: 'Parvati',
-            breed: 'Gir',
-            lifeStage: 'Milking-AI',
-            currentLactationNo: 4,
-            latestMilkLiters: 4.2,
-          ),
-        );
-        final ctrl = FarmController(database);
-        await ctrl.refresh();
-        return ctrl;
-      });
+  test('selling moves an animal to the sold archive and undo brings it back', () async {
+    final farm = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\nKeshav.1,,Bull,,,,,02/09/20,,,,\n');
+    final bullId = _id(farm, 'Keshav.1');
+    expect(farm.byId(bullId)!.sellLabel, 'Sell Bull');
+    await farm.sell(bullId, DateTime(2026, 12, 4), 'Sold at mela');
+    expect(farm.herd.map((c) => c.name), ['Gauri']);
+    expect(farm.sold.single.soldDate, '2026-12-04');
+    expect(farm.count({bull}), 0);
+    await farm.undoSale(bullId);
+    expect(farm.sold, isEmpty);
+    expect(farm.herd, hasLength(2));
+  });
 
-      await tester.pumpWidget(CattleManagerApp(controller: controller));
-      await tester.pumpAndSettle();
+  test('backup restores everything, including milk', () async {
+    final farm = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\n');
+    final id = _id(farm, 'Gauri');
+    await farm.saveDailyMilk(DateTime(2026, 12, 4), 40, 35.5);
+    await farm.saveWeeklyMilk(DateTime(2026, 11, 29), {id: (morning: 4, evening: 3.5)});
+    await farm.addHealth(id, 'Vaccination', DateTime(2026, 12, 1), DateTime(2026, 12, 6), 'FMD');
+    expect(farm.reminders.map((r) => r.what), contains('Vaccination'));
+    final backup = await farm.backupJson();
+    await farm.sell(id, DateTime(2026, 12, 4), null);
+    await farm.restoreJson(backup);
+    expect(farm.herd.single.name, 'Gauri');
+    expect((await farm.db.dailyMilk()).single['evening'], 35.5);
+    expect((await farm.db.weeklyMilkForCow(id)).single['morning'], 4);
+  });
 
-      await tester.tap(find.text('Herd'));
-      await tester.pumpAndSettle();
+  test('export CSV uses the sheet columns', () async {
+    final farm = await _farm('Kajal,3,Milk-Ai,18/10/26,01/01/27,,Keshav.1,,,,4,03/10/26\n');
+    final lines = farm.exportCsv().trim().split(RegExp(r'\r?\n'));
+    expect(lines.first, startsWith('Name,Tag,Stage,AI Date,Check,Due Date,Ai/Bull'));
+    expect(lines[1], startsWith('Kajal,3,Milk-Ai,18/10/26,01/01/27,,Keshav.1'));
+    expect(CattleCsv.parse(farm.exportCsv()).single.cattle.aiDate, '2026-10-18');
+  });
 
-      expect(find.text('Parvati'), findsOneWidget);
-      await tester.tap(find.text('Parvati'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pumpAndSettle();
-
-      expect(tester.takeException(), isNull);
-      expect(find.text('Breeding timeline'), findsOneWidget);
-      expect(find.text('Parvati'), findsWidgets);
-
-      await tester.tap(find.byTooltip('Edit animal'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(find.text('Edit animal'), findsOneWidget);
-    },
-  );
+  testWidgets('home shows the count table', (tester) async {
+    final farm = await tester.runAsync(() => _farm('Gauri,7,Milk-Pr,,,,,,,,2,01/01/26\n'));
+    await tester.pumpWidget(CattleManagerApp(controller: farm));
+    await tester.pumpAndSettle();
+    expect(find.text('Total Cattle Count'), findsOneWidget);
+    expect(find.text('Milking & Pregnant'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsOneWidget);
+  });
 }

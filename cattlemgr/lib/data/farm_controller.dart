@@ -3,177 +3,129 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../models/cattle.dart';
+import '../models/stages.dart';
+import '../utils/date_formatting.dart';
 import 'cattle_csv.dart';
 import 'farm_database.dart';
 
+class Reminder {
+  const Reminder(this.date, this.what, this.cattleId, this.label);
+
+  final String date;
+  final String what;
+  final int cattleId;
+  final String label;
+
+  bool get overdue => date.compareTo(isoDate(today())) < 0;
+}
+
 class FarmController extends ChangeNotifier {
-  FarmController(this.database);
+  FarmController(this.db);
 
-  final FarmDatabase database;
-  List<Cattle> cattle = [];
-  List<Map<String, Object?>> alerts = [];
-  bool isLoading = true;
+  final FarmDatabase db;
+  List<Cattle> _all = [];
+  List<Reminder> reminders = [];
 
-  static Future<FarmController> initialize(FarmDatabase database) async {
-    final controller = FarmController(database);
-    await database.seedFirstRun();
+  static Future<FarmController> initialize(FarmDatabase db) async {
+    await db.seedFirstRun();
+    final controller = FarmController(db);
     await controller.refresh();
     return controller;
   }
 
-  Future<void> refresh() async {
-    isLoading = true;
-    notifyListeners();
-    cattle = await database.getCattle();
-    alerts = await database.getUpcomingAlerts(DateTime.now());
-    isLoading = false;
-    notifyListeners();
+  /// Active herd, grouped by stage in the sheet's order.
+  List<Cattle> get herd {
+    final order = {for (var i = 0; i < stages.length; i++) stages[i].short: i};
+    final list = _all.where((c) => !c.isSold).toList()
+      ..sort((a, b) {
+        final byStage = (order[a.stage] ?? 99).compareTo(order[b.stage] ?? 99);
+        return byStage != 0 ? byStage : a.sortOrder.compareTo(b.sortOrder);
+      });
+    return list;
   }
 
-  Future<void> saveCattle(Cattle animal) async {
-    await database.saveCattle(animal);
-    await refresh();
-  }
+  List<Cattle> get sold =>
+      _all.where((c) => c.isSold).toList()..sort((a, b) => b.soldDate!.compareTo(a.soldDate!));
 
-  Future<int> importCsv(String contents) async {
-    final records = CattleCsv.parse(contents);
-    if (records.isEmpty) throw const FormatException('No cattle rows found.');
-    final count = await database.importRecords(records);
-    await refresh();
-    return count;
-  }
+  int count(Set<String> stageSet) => _all.where((c) => !c.isSold && stageSet.contains(c.stage)).length;
 
-  Future<void> logAi({
-    required String cattleId,
-    required DateTime aiDate,
-    required String bull,
-  }) async {
-    await database.recordAi(
-      cattleId: cattleId,
-      aiDate: isoDate(aiDate),
-      bull: bull.trim(),
-      pdDate: isoDate(aiDate.add(const Duration(days: 65))),
-    );
-    await refresh();
-  }
-
-  Future<void> logPdResult(
-    int recordId,
-    String result,
-    DateTime aiDate, {
-    DateTime? expectedCalvingDate,
-  }) async {
-    await database.recordPdResult(
-      recordId: recordId,
-      result: result,
-      expectedCalvingDate: result == 'Pregnant'
-          ? isoDate(
-              expectedCalvingDate ?? aiDate.add(const Duration(days: 283)),
-            )
-          : null,
-    );
-    await refresh();
-  }
-
-  Future<void> logCalving({
-    required int recordId,
-    required DateTime date,
-    required String? calfGender,
-    required String? calfName,
-    required String? calfTag,
-    required String? comments,
-  }) async {
-    await database.recordCalving(
-      recordId: recordId,
-      actualDate: isoDate(date),
-      calfGender: calfGender,
-      calfName: calfName,
-      calfTag: calfTag,
-      comments: comments,
-    );
-    await refresh();
-  }
-
-  Future<void> saveMilking(
-    DateTime date,
-    Map<String, ({double am, double pm})> entries,
-  ) async {
-    await database.saveMilkingLogs(date: isoDate(date), entries: entries);
-    await refresh();
-  }
-
-  Future<void> addMedicalRecord({
-    required String cattleId,
-    required String type,
-    required String title,
-    required DateTime date,
-    required DateTime? nextDueDate,
-    required String? notes,
-  }) => addMedicalRecordsBatch(
-    cattleIds: [cattleId],
-    type: type,
-    title: title,
-    date: date,
-    nextDueDate: nextDueDate,
-    notes: notes,
-  );
-
-  Future<void> addMedicalRecordsBatch({
-    required Iterable<String> cattleIds,
-    required String type,
-    required String title,
-    required DateTime date,
-    required DateTime? nextDueDate,
-    required String? notes,
-  }) async {
-    await database.addMedicalRecordsBatch(
-      cattleIds: cattleIds,
-      type: type,
-      title: title,
-      date: isoDate(date),
-      nextDueDate: nextDueDate == null ? null : isoDate(nextDueDate),
-      notes: notes,
-    );
-    await refresh();
-  }
-
-  Future<int> importRecords(List<Map<String, Object?>> records) async {
-    final count = await database.importRecords(records);
-    await refresh();
-    return count;
-  }
-
-  Future<String> createJsonBackup() async {
-    final tables = await database.exportTables();
-    return const JsonEncoder.withIndent('  ').convert({
-      'format': 'cattle-manager-backup-v1',
-      'created_at': DateTime.now().toIso8601String(),
-      ...tables,
-    });
-  }
-
-  Future<void> restoreJsonBackup(String contents) async {
-    final decoded = jsonDecode(contents);
-    if (decoded is! Map<String, Object?> ||
-        decoded['format'] != 'cattle-manager-backup-v1') {
-      throw const FormatException('This is not a Cattle Manager JSON backup.');
+  Cattle? byId(int id) {
+    for (final c in _all) {
+      if (c.id == id) return c;
     }
-    await database.restoreTables(decoded);
-    await refresh();
+    return null;
   }
 
-  Future<void> loadSampleHerd() async {
-    await database.loadSampleHerd();
-    await refresh();
+  Future<void> refresh() async {
+    _all = await db.allCattle();
+    final now = today();
+    final week = isoDate(now.add(const Duration(days: 7)));
+    final fortnight = isoDate(now.add(const Duration(days: 14)));
+    final list = <Reminder>[];
+    for (final c in _all.where((c) => !c.isSold)) {
+      final label = c.tag == null ? c.displayName : '${c.displayName} (${c.tag})';
+      if (aiStages.contains(c.stage) && c.checkDate != null && c.checkDate!.compareTo(week) <= 0) {
+        list.add(Reminder(c.checkDate!, 'Check', c.id!, label));
+      }
+      if (pregnantStages.contains(c.stage) && c.dueDate != null && c.dueDate!.compareTo(fortnight) <= 0) {
+        list.add(Reminder(c.dueDate!, 'Due', c.id!, label));
+      }
+    }
+    for (final h in await db.healthDue(week)) {
+      final name = (h['name'] as String?)?.trim() ?? '';
+      final tag = h['tag'] as String?;
+      list.add(Reminder(
+        h['next_due']! as String,
+        h['type']! as String,
+        (h['cattle_id']! as num).toInt(),
+        '${name.isEmpty ? 'No name' : name}${tag == null ? '' : ' ($tag)'}',
+      ));
+    }
+    list.sort((a, b) => a.date.compareTo(b.date));
+    reminders = list;
+    notifyListeners();
   }
 
-  Future<void> clearAllData() async {
-    await database.clearAllData();
+  Future<T> _run<T>(Future<T> Function() action) async {
+    final result = await action();
     await refresh();
+    return result;
   }
 
-  static String isoDate(DateTime date) =>
-      '${date.year.toString().padLeft(4, '0')}-'
-      '${date.month.toString().padLeft(2, '0')}-'
-      '${date.day.toString().padLeft(2, '0')}';
+  Future<int> save(Cattle c) => _run(() => db.saveCattle(c));
+  Future<void> delete(int id) => _run(() => db.deleteCattle(id));
+  Future<void> setStage(int id, String stage) => _run(() => db.setStage(id, stage));
+  Future<void> sell(int id, DateTime date, String? note) => _run(() => db.sell(id, isoDate(date), note));
+  Future<void> undoSale(int id) => _run(() => db.undoSale(id));
+  Future<void> logAi(int id, DateTime date, String bull) => _run(() => db.logAi(id, isoDate(date), bull));
+  Future<void> checkResult(int id, {required bool pregnant}) =>
+      _run(() => db.checkResult(id, pregnant: pregnant));
+  Future<int?> calved(int id, DateTime date, {String? calfStage, String? calfName, String? calfTag}) =>
+      _run(() => db.calved(id, isoDate(date), calfStage: calfStage, calfName: calfName, calfTag: calfTag));
+  Future<void> addHealth(int id, String type, DateTime date, DateTime? nextDue, String? notes) => _run(
+    () => db.addHealth(id, type, isoDate(date), nextDue == null ? null : isoDate(nextDue), notes),
+  );
+  Future<void> deleteHealth(int recordId) => _run(() => db.deleteHealth(recordId));
+
+  Future<void> saveDailyMilk(DateTime date, double morning, double evening) =>
+      db.saveDailyMilk(isoDate(date), morning, evening).then((_) => notifyListeners());
+
+  Future<void> saveWeeklyMilk(DateTime date, Map<int, ({double morning, double evening})> entries) =>
+      db.saveWeeklyMilk(isoDate(date), entries).then((_) => notifyListeners());
+
+  String exportCsv() => CattleCsv.export(herd);
+
+  Future<String> backupJson() async => const JsonEncoder.withIndent(' ').convert({
+    'format': 'cattle-manager-v2',
+    'created': DateTime.now().toIso8601String(),
+    ...await db.exportAll(),
+  });
+
+  Future<void> restoreJson(String text) async {
+    final data = jsonDecode(text);
+    if (data is! Map<String, Object?> || data['format'] != 'cattle-manager-v2') {
+      throw const FormatException('This is not a Cattle Manager backup file.');
+    }
+    await _run(() => db.restoreAll(data));
+  }
 }

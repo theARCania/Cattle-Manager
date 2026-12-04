@@ -3,12 +3,11 @@ import 'package:provider/provider.dart';
 
 import 'data/farm_controller.dart';
 import 'data/farm_database.dart';
-import 'models/cattle.dart';
-import 'screens/animal_profile_screen.dart';
-import 'screens/data_management_screen.dart';
-import 'screens/dashboard_screen.dart';
+import 'screens/edit_cattle_screen.dart';
 import 'screens/herd_screen.dart';
-import 'screens/workflow_screens.dart';
+import 'screens/home_screen.dart';
+import 'screens/milk_screen.dart';
+import 'screens/more_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,225 +24,111 @@ class CattleManagerApp extends StatefulWidget {
 }
 
 class _CattleManagerAppState extends State<CattleManagerApp> {
-  FarmController? _controller;
+  FarmController? _farm;
   Object? _error;
-  bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    if (widget.controller != null) {
-      _controller = widget.controller;
-      _loading = false;
-    } else {
-      _load();
-    }
+    _farm = widget.controller;
+    if (_farm == null) _load();
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     try {
-      final controller = await FarmController.initialize(
-        await FarmDatabase.open(),
-      );
-      if (!mounted) return;
-      setState(() {
-        _controller = controller;
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error;
-        _loading = false;
-      });
+      final farm = await FarmController.initialize(await FarmDatabase.open());
+      if (mounted) setState(() => _farm = farm);
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final controller = _controller;
+    const green = Color(0xFF2E6B3F);
+    final farm = _farm;
     return MaterialApp(
       title: 'Cattle Manager',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF245B43),
-          primary: const Color(0xFF245B43),
-          secondary: const Color(0xFFC17A33),
-          surface: const Color(0xFFF7F8F5),
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF7F8F5),
+        colorScheme: ColorScheme.fromSeed(seedColor: green, primary: green, surface: const Color(0xFFF6F8F4)),
+        scaffoldBackgroundColor: const Color(0xFFF6F8F4),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFFF7F8F5),
+          backgroundColor: Color(0xFFF6F8F4),
           surfaceTintColor: Colors.transparent,
+          titleTextStyle: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.black),
         ),
-        cardTheme: CardThemeData(
-          color: Colors.white,
-          surfaceTintColor: Colors.transparent,
-          margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
+        cardTheme: const CardThemeData(color: Colors.white, surfaceTintColor: Colors.transparent, margin: EdgeInsets.zero),
+        inputDecorationTheme: const InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide.none,
-          ),
+          border: OutlineInputBorder(),
+          labelStyle: TextStyle(fontSize: 16),
         ),
       ),
-      builder: (context, child) {
-        if (controller == null) return child ?? const SizedBox.shrink();
-        return ChangeNotifierProvider<FarmController>.value(
-          value: controller,
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
-      home: _loading
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+      home: farm != null
+          ? ChangeNotifierProvider.value(value: farm, child: const _Shell())
           : _error != null
-          ? _BootstrapErrorScreen(error: _error!, onRetry: _load)
-          : const _HomeScreen(),
+          ? Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Could not open data:\n$_error', textAlign: TextAlign.center),
+                      const SizedBox(height: 16),
+                      FilledButton(onPressed: _load, child: const Text('Try again')),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : const Scaffold(body: Center(child: CircularProgressIndicator())),
     );
   }
 }
 
-class _BootstrapErrorScreen extends StatelessWidget {
-  const _BootstrapErrorScreen({required this.error, required this.onRetry});
+class _Shell extends StatefulWidget {
+  const _Shell();
 
-  final Object error;
-  final VoidCallback onRetry;
+  @override
+  State<_Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<_Shell> {
+  int _tab = 0;
+
+  static const _titles = ['Cattle', 'Herd', 'Milk', 'More'];
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, size: 44),
-            const SizedBox(height: 12),
-            const Text(
-              'Could not open the local cattle database.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+    appBar: AppBar(title: Text(_titles[_tab])),
+    body: IndexedStack(
+      index: _tab,
+      children: const [HomeScreen(), HerdScreen(), MilkScreen(), MoreScreen()],
+    ),
+    floatingActionButton: _tab == 1
+        ? FloatingActionButton.extended(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const EditCattleScreen()),
             ),
-            const SizedBox(height: 8),
-            Text(error.toString(), textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: onRetry, child: const Text('Try again')),
-          ],
-        ),
-      ),
+            icon: const Icon(Icons.add),
+            label: const Text('Add', style: TextStyle(fontSize: 18)),
+          )
+        : null,
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: _tab,
+      onDestinationSelected: (i) => setState(() => _tab = i),
+      destinations: const [
+        NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+        NavigationDestination(icon: Icon(Icons.list_alt), label: 'Herd'),
+        NavigationDestination(icon: Icon(Icons.water_drop_outlined), selectedIcon: Icon(Icons.water_drop), label: 'Milk'),
+        NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
+      ],
     ),
   );
-}
-
-class _HomeScreen extends StatefulWidget {
-  const _HomeScreen();
-
-  @override
-  State<_HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends State<_HomeScreen> {
-  int _selectedIndex = 0;
-  String _initialHerdFilter = 'All';
-  int _herdFilterRevision = 0;
-
-  static const _titles = [
-    'Farm overview',
-    'Herd directory',
-    'Farm records',
-    'Data & backup',
-  ];
-
-  void _openHerd(String filter) {
-    setState(() {
-      _initialHerdFilter = filter;
-      _herdFilterRevision++;
-      _selectedIndex = 1;
-    });
-  }
-
-  void _openAnimal(Cattle animal) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AnimalProfileScreen(animal: animal),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pages = [
-      DashboardScreen(onOpenHerd: _openHerd, onOpenAnimal: _openAnimal),
-      HerdScreen(
-        initialFilter: _initialHerdFilter,
-        filterRevision: _herdFilterRevision,
-        onOpenAnimal: _openAnimal,
-      ),
-      const RecordsScreen(),
-      const DataManagementScreen(),
-    ];
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _titles[_selectedIndex],
-          style: const TextStyle(fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: context.read<FarmController>().refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: IndexedStack(index: _selectedIndex, children: pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) {
-          setState(() {
-            _selectedIndex = index;
-            if (index == 1) {
-              _initialHerdFilter = 'All';
-              _herdFilterRevision++;
-            }
-          });
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.space_dashboard_outlined),
-            selectedIcon: Icon(Icons.space_dashboard),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.pets_outlined),
-            selectedIcon: Icon(Icons.pets),
-            label: 'Herd',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.event_note_outlined),
-            selectedIcon: Icon(Icons.event_note),
-            label: 'Records',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.storage_outlined),
-            selectedIcon: Icon(Icons.storage),
-            label: 'Data',
-          ),
-        ],
-      ),
-    );
-  }
 }
