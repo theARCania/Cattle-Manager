@@ -25,8 +25,18 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
-  Win32Window::Point origin(10, 10);
-  Win32Window::Size size(440, 860);
+  // Phone-shaped window, but never taller than the screen above the taskbar
+  // (sizes here are before display scaling, the work area is after it).
+  RECT work{};
+  ::SystemParametersInfo(SPI_GETWORKAREA, 0, &work, 0);
+  const POINT top_left{work.left, work.top};
+  const UINT dpi = FlutterDesktopGetDpiForMonitor(
+      ::MonitorFromPoint(top_left, MONITOR_DEFAULTTOPRIMARY));
+  const double scale = dpi / 96.0;
+  const int max_height =
+      static_cast<int>((work.bottom - work.top) / scale) - 8;
+  Win32Window::Point origin(10, 0);
+  Win32Window::Size size(440, max_height < 860 ? max_height : 860);
   if (!window.Create(L"Cattle Manager", origin, size)) {
     return EXIT_FAILURE;
   }

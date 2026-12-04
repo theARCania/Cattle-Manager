@@ -180,6 +180,28 @@ void main() {
     expect(farm.offspringOf(farm.byId(gauri)!).single.name, 'Gita');
   });
 
+  test('two AIs on the same day keep separate results; selling leaves the ward', () async {
+    final farm = await _farm('Gauri,7,Heifer,,,,,,,,,\n');
+    final gauri = _id(farm, 'Gauri');
+    final day = DateTime(2026, 12, 4);
+    await farm.logAi(gauri, day, 'Keshav.1');
+    await farm.checkResult(gauri, pregnant: false);
+    await farm.logAi(gauri, day, 'Madhav');
+    expect(await farm.db.lastBull(gauri), 'Madhav');
+    await farm.heatResult(gauri, cameInHeat: false);
+    await farm.checkResult(gauri, pregnant: true);
+    await farm.calved(gauri, DateTime(2027, 9, 15), calfStage: mCalf);
+    final history = await farm.db.breedingHistory(gauri);
+    expect(history.map((b) => '${b['bull']} ${b['result']} ${b['heat']} ${b['calving_date']}'), [
+      'Madhav Pregnant No heat 2027-09-15',
+      'Keshav.1 Empty null null',
+    ]);
+    await farm.setWard(gauri, 'Delivery');
+    await farm.sell(gauri, day, null);
+    await farm.undoSale(gauri);
+    expect(farm.byId(gauri)!.ward, isNull);
+  });
+
   test('vaccination for a whole group, with next due from settings', () async {
     final farm = await _farm(
       'Gauri,7,Milking,,,,,,,,2,01/01/26\nNandi,8,Heifer,,,,,,,,,\nChotu,,M-Calf,,,,,01/09/26,Gauri,Madhav,,\n',

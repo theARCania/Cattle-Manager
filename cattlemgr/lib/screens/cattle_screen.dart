@@ -303,7 +303,9 @@ class _CattleScreenState extends State<CattleScreen> {
 
   Future<void> _logAi(Cattle c) async {
     var date = today();
-    final bullCtrl = TextEditingController(text: c.bull ?? '');
+    final farm = context.read<FarmController>();
+    final bullCtrl = TextEditingController(text: c.bull ?? await farm.db.lastBull(c.id!) ?? '');
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(

@@ -26,6 +26,7 @@ class _MilkScreenState extends State<MilkScreen> {
     final current = rows.where((r) => r['date'] == isoDate(_date)).firstOrNull;
     _morning.text = current == null ? '' : _l((current['morning']! as num).toDouble());
     _evening.text = current == null ? '' : _l((current['evening']! as num).toDouble());
+    if (mounted) setState(() {}); // refresh the Total shown under the boxes
     return rows;
   }
 

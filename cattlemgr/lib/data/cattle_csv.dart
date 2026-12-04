@@ -33,8 +33,7 @@ class CattleCsv {
     'Comments',
   ];
 
-  static String _key(Object? header) =>
-      header.toString().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  static String _key(Object? header) => header.toString().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
   static List<SheetRow> parse(String contents) {
     final rows = csv.decode(contents.replaceFirst('﻿', ''));
@@ -64,9 +63,7 @@ class CattleCsv {
             tag: cell('tag'),
             stage: stage,
             aiDate: aiDate,
-            checkDate:
-                parseSheetDate(cell('check')) ??
-                (aiDate == null ? null : addDays(aiDate, 75)),
+            checkDate: parseSheetDate(cell('check')) ?? (aiDate == null ? null : addDays(aiDate, 75)),
             dueDate: parseSheetDate(cell('duedate')),
             bull: cell('aibull'),
             dob: parseSheetDate(cell('dob')),

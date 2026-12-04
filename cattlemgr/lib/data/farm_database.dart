@@ -255,7 +255,7 @@ class FarmDatabase {
 
   Future<void> sell(int id, String date, String? note) => db.update(
     'cattle',
-    {'sold_date': date, 'sold_note': (note?.trim().isEmpty ?? true) ? null : note!.trim()},
+    {'sold_date': date, 'sold_note': (note?.trim().isEmpty ?? true) ? null : note!.trim(), 'ward': null},
     where: 'id = ?',
     whereArgs: [id],
   );
@@ -301,7 +301,7 @@ class FarmDatabase {
         await txn.update(
           'breeding',
           cameInHeat ? {'heat': cameInHeatValue, 'result': 'Repeat'} : {'heat': noHeat},
-          where: 'cattle_id = ? AND ai_date = ?',
+          where: _latestAiForDate,
           whereArgs: [id, c.aiDate],
         );
       }
@@ -315,6 +315,10 @@ class FarmDatabase {
       }
     });
   }
+
+  /// The most recent AI record with the cow's current AI date. Two AIs can
+  /// share a date, so never update every row with that date.
+  static const _latestAiForDate = 'id = (SELECT MAX(id) FROM breeding WHERE cattle_id = ? AND ai_date = ?)';
 
   static String _openStage(Cattle c) {
     if (c.isMilking) return milking;
@@ -345,7 +349,7 @@ class FarmDatabase {
         await txn.update(
           'breeding',
           {'result': pregnant ? 'Pregnant' : 'Empty', 'due_date': due},
-          where: 'cattle_id = ? AND ai_date = ?',
+          where: _latestAiForDate,
           whereArgs: [id, c.aiDate],
         );
       }
@@ -375,7 +379,7 @@ class FarmDatabase {
         await txn.update(
           'breeding',
           {'calving_date': date, 'result': 'Pregnant'},
-          where: 'cattle_id = ? AND ai_date = ?',
+          where: _latestAiForDate,
           whereArgs: [id, c.aiDate],
         );
       }
@@ -414,6 +418,19 @@ class FarmDatabase {
     });
   }
 
+  /// Bull of the cow's latest AI, to prefill the next one.
+  Future<String?> lastBull(int id) async {
+    final rows = await db.query(
+      'breeding',
+      columns: ['bull'],
+      where: 'cattle_id = ? AND bull IS NOT NULL',
+      whereArgs: [id],
+      orderBy: 'ai_date DESC, id DESC',
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['bull'] as String?;
+  }
+
   Future<List<Map<String, Object?>>> lactations(int id) =>
       db.query('lactation', where: 'cattle_id = ?', whereArgs: [id], orderBy: 'lact_no DESC');
 
@@ -425,7 +442,7 @@ class FarmDatabase {
     ORDER BY b.ai_date''');
 
   Future<List<Map<String, Object?>>> breedingHistory(int id) =>
-      db.query('breeding', where: 'cattle_id = ?', whereArgs: [id], orderBy: 'ai_date DESC');
+      db.query('breeding', where: 'cattle_id = ?', whereArgs: [id], orderBy: 'ai_date DESC, id DESC');
 
   // ------------------------------------------------------------------- milk
 
