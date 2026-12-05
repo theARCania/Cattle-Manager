@@ -3,7 +3,7 @@ import 'package:csv/csv.dart';
 import '../models/cash.dart';
 import '../utils/date_formatting.dart';
 
-/// Reads and writes the farm's Cash sheet layout: Date, Received, Paid, Particulars.
+/// Reads and writes the farm's Cash sheet layout: Date, Received, Paid, Particulars, Party.
 class CashCsv {
   static String _key(Object? v) => v.toString().toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
 
@@ -17,7 +17,11 @@ class CashCsv {
     if (headerAt < 0) throw const FormatException('No "Date" column found.');
     final header = rows[headerAt].map(_key).toList();
     int col(String name) => header.indexWhere((h) => h.startsWith(name));
-    final date = col('date'), received = col('received'), paid = col('paid'), particulars = col('particular');
+    final date = col('date'),
+        received = col('received'),
+        paid = col('paid'),
+        particulars = col('particular'),
+        party = col('party');
     if (received < 0 && paid < 0) throw const FormatException('No "Received" or "Paid" column found.');
     String cell(List<dynamic> r, int i) => i < 0 || i >= r.length ? '' : '${r[i]}'.trim();
 
@@ -27,7 +31,7 @@ class CashCsv {
       final rec = _amount(cell(r, received));
       final pay = _amount(cell(r, paid));
       if (d == null || (rec == 0 && pay == 0)) continue;
-      out.add(CashEntry(date: d, received: rec, paid: pay, particulars: cell(r, particulars)));
+      out.add(CashEntry(date: d, received: rec, paid: pay, particulars: cell(r, particulars), party: cell(r, party)));
     }
     return out;
   }
@@ -38,9 +42,9 @@ class CashCsv {
     final paid = entries.fold<double>(0, (t, e) => t + e.paid);
     String n(double v) => v == 0 ? '' : (v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2));
     return csv.encode([
-      ['Bal: ${n(received - paid)}', n(received), n(paid), ''],
-      ['Date', 'Received', 'Paid', 'Particulars'],
-      for (final e in entries.reversed) [displayDateLong(e.date), n(e.received), n(e.paid), e.particulars],
+      ['Bal: ${n(received - paid)}', n(received), n(paid), '', ''],
+      ['Date', 'Received', 'Paid', 'Particulars', 'Party'],
+      for (final e in entries.reversed) [displayDateLong(e.date), n(e.received), n(e.paid), e.particulars, e.party],
     ]);
   }
 }

@@ -35,12 +35,7 @@ class _CashScreenState extends State<CashScreen> {
     final months = {for (final e in farm.cash) e.date.substring(0, 7)}.toList()..sort((a, b) => b.compareTo(a));
     if (_month != null && !months.contains(_month)) _month = null;
     final q = _search.trim().toLowerCase();
-    final list = farm.cash
-        .where(
-          (e) =>
-              (_month == null || e.date.startsWith(_month!)) && (q.isEmpty || e.particulars.toLowerCase().contains(q)),
-        )
-        .toList();
+    final list = farm.cash.where((e) => (_month == null || e.date.startsWith(_month!)) && e.matches(q)).toList();
     final received = list.fold<double>(0, (t, e) => t + e.received);
     final paid = list.fold<double>(0, (t, e) => t + e.paid);
     final inHand = farm.cash.fold<double>(0, (t, e) => t + e.received - e.paid);
@@ -91,7 +86,7 @@ class _CashScreenState extends State<CashScreen> {
           const SizedBox(height: 10),
           TextField(
             decoration: const InputDecoration(
-              hintText: 'Search particulars',
+              hintText: 'Search Party/Particulars',
               prefixIcon: Icon(Icons.search),
               isDense: true,
             ),
@@ -216,7 +211,13 @@ class _EntryRow extends StatelessWidget {
     margin: const EdgeInsets.symmetric(vertical: 3),
     child: ListTile(
       onTap: onTap,
-      title: Text(entry.particulars.isEmpty ? '—' : entry.particulars, style: const TextStyle(fontSize: 17)),
+      title: Text(
+        entry.party.isEmpty ? (entry.particulars.isEmpty ? '—' : entry.particulars) : entry.party,
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      ),
+      subtitle: entry.party.isEmpty || entry.particulars.isEmpty
+          ? null
+          : Text(entry.particulars, style: const TextStyle(fontSize: 15)),
       trailing: Text(
         rupees(entry.amount),
         style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: entry.isReceived ? _green : _red),
@@ -239,6 +240,7 @@ class _CashEntryScreenState extends State<CashEntryScreen> {
   late bool _received = widget.entry?.isReceived ?? true;
   late String _date = widget.entry?.date ?? isoDate(today());
   late final _amount = TextEditingController(text: widget.entry == null ? '' : _plain(widget.entry!.amount));
+  late final _party = TextEditingController(text: widget.entry?.party ?? '');
   late final _particulars = TextEditingController(text: widget.entry?.particulars ?? '');
   final _amountFocus = FocusNode();
 
@@ -287,6 +289,8 @@ class _CashEntryScreenState extends State<CashEntryScreen> {
             decoration: const InputDecoration(labelText: 'Amount (₹)'),
           ),
           gap,
+          SuggestField(controller: _party, label: 'Party', options: farm.cashParties),
+          gap,
           SuggestField(controller: _particulars, label: 'Particulars', options: farm.cashParticulars),
           gap,
           DateField(label: 'Date', value: _date, onChanged: (v) => setState(() => _date = v ?? _date)),
@@ -330,6 +334,7 @@ class _CashEntryScreenState extends State<CashEntryScreen> {
         received: _received ? amount : 0,
         paid: _received ? 0 : amount,
         particulars: _particulars.text,
+        party: _party.text,
       ),
     );
     if (!mounted) return;
@@ -337,6 +342,7 @@ class _CashEntryScreenState extends State<CashEntryScreen> {
       // Same date and Received/Paid: just clear for the next line.
       toast(context, 'Saved');
       _amount.clear();
+      _party.clear();
       _particulars.clear();
       _amountFocus.requestFocus();
     } else {

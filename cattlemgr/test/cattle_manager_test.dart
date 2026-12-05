@@ -5,6 +5,8 @@ import 'package:cattlemgr/data/farm_controller.dart';
 import 'package:cattlemgr/data/farm_database.dart';
 import 'package:cattlemgr/main.dart';
 import 'package:cattlemgr/models/cash.dart';
+import 'package:cattlemgr/models/cattle.dart';
+import 'package:cattlemgr/models/milk_math.dart';
 import 'package:cattlemgr/models/stages.dart';
 import 'package:cattlemgr/utils/date_formatting.dart';
 import 'package:flutter/material.dart';
@@ -267,7 +269,105 @@ void main() {
     expect((await db.lactations(kajal.id!)).single['lact_no'], 4);
     expect((await db.breedingHistory(kajal.id!)).single['heat'], 'No heat');
     expect(kajal.photo, isNull);
+    expect(kajal.deceasedDate, isNull);
     expect(await db.cashEntries(), isEmpty);
+    await db.saveCash(date: '2026-12-01', received: 10, paid: 0, particulars: 'Milk', party: 'Rajubhai');
+    expect((await db.cashEntries()).single['party'], 'Rajubhai');
+    await db.saveWeeklyMilk('2026-11-29', {kajal.id!: (morning: 6, evening: 5)}, estimated: {kajal.id!});
+    expect((await db.weeklyMilkForCow(kajal.id!)).single['estimated'], 1);
+  });
+
+  test('a deceased calf leaves the herd but stays in its mother\'s offspring', () async {
+    final farm = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\nGauri Calf,70,F-Calf,,,,,01/11/26,Gauri,Madhav,,\n');
+    final calf = _id(farm, 'Gauri Calf');
+    final gauri = farm.byId(_id(farm, 'Gauri'))!;
+    await farm.setWard(calf, 'ICU');
+    expect(farm.count({fCalf}), 1);
+    await farm.markDeceased(calf, DateTime(2026, 12, 1), 'Fever');
+    expect(farm.herd.map((c) => c.name), isNot(contains('Gauri Calf')));
+    expect(farm.count({fCalf}), 0);
+    expect(farm.wardCount('ICU'), 0);
+    expect(farm.deceased.single.deceasedNote, 'Fever');
+    expect(farm.sold, isEmpty);
+    expect(farm.offspringOf(gauri).single.isDeceased, isTrue);
+    // Editing the dead calf (e.g. its name) keeps it deceased.
+    await farm.save(Cattle.fromMap({...farm.byId(calf)!.toMap(), 'name': 'Gauri Calf 1'}));
+    expect(farm.byId(calf)!.isDeceased, isTrue);
+    await farm.undoDeceased(calf);
+    expect(farm.count({fCalf}), 1);
+    await farm.delete(calf);
+    expect(farm.offspringOf(gauri), isEmpty);
+  });
+
+  test('Sunday morning comes from the Mon–Sat ratio; autofill uses past Sundays', () async {
+    expect(morningRatio([(morning: 60, evening: 40), (morning: 0, evening: 40), (morning: 90, evening: 60)]), 1.5);
+    expect(morningRatio([]), 1);
+    expect(movingAverage([10, 8, 6, 4, 100]), 7);
+    expect(movingAverage([]), isNull);
+
+    final farm = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\nKajal,3,Milking,,,,,,,,4,03/10/26\n');
+    final sunday = DateTime(2026, 11, 29);
+    expect(await farm.morningRatioFor(sunday), 1); // no daily totals yet
+    for (var d = 23; d <= 28; d++) {
+      await farm.saveDailyMilk(DateTime(2026, 11, d), 120, 100); // Mon–Sat
+    }
+    await farm.saveDailyMilk(DateTime(2026, 11, 22), 500, 100); // the Sunday before: not counted
+    expect(await farm.morningRatioFor(sunday), closeTo(1.2, 1e-9));
+
+    final gauri = _id(farm, 'Gauri');
+    for (final (date, evening) in [
+      ('2026-11-01', 4.0),
+      ('2026-11-08', 6.0),
+      ('2026-11-15', 8.0),
+      ('2026-11-22', 10.0),
+    ]) {
+      await farm.saveWeeklyMilk(DateTime.parse(date), {gauri: (morning: evening, evening: evening)});
+    }
+    await farm.saveWeeklyMilk(DateTime.parse('2026-10-25'), {gauri: (morning: 100, evening: 100)});
+    final guess = await farm.estimateEvenings(sunday);
+    expect(guess[gauri], 7); // last 4 Sundays only
+    expect(guess.containsKey(_id(farm, 'Kajal')), isFalse);
+  });
+
+  test('lactation total milk by the test interval method', () {
+    // Calved 1 Nov; Sundays 8, 15 and 22 Nov at 10, 12 and 8 L/day.
+    final tests = [
+      (date: '2026-11-08', litres: 10.0),
+      (date: '2026-11-15', litres: 12.0),
+      (date: '2026-11-22', litres: 8.0),
+    ];
+    // 7×10 + 7×11 + 7×10 + 3.5×8 once the lactation is over.
+    final done = lactationTotal(calving: '2026-11-01', tests: tests, ongoing: false)!;
+    expect(done.total, 70 + 77 + 70 + 28);
+    // Still milking: last Sunday's yield up to today, at most a week.
+    final now = lactationTotal(calving: '2026-11-01', tests: tests, ongoing: true, asOf: '2026-11-25')!;
+    expect(now.total, 70 + 77 + 70 + 24);
+    expect(now.days, 24);
+    expect(lactationTotal(calving: '2026-11-01', tests: const [], ongoing: true), isNull);
+  });
+
+  test('cash party: saved, searched with particulars and carried in the CSV', () async {
+    final farm = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\n');
+    await farm.saveCash(const CashEntry(date: '2026-12-01', received: 5100, particulars: 'Milk', party: 'Rajubhai'));
+    await farm.saveCash(const CashEntry(date: '2026-12-02', paid: 1500, particulars: 'Diesel', party: 'Pump'));
+    expect(farm.cashParties, containsAll(['Rajubhai', 'Pump']));
+    expect(farm.cash.where((e) => e.matches('raju')).single.particulars, 'Milk');
+    expect(farm.cash.where((e) => e.matches('dies')).single.party, 'Pump');
+    expect(farm.cash.where((e) => e.matches('')), hasLength(2));
+    final csvText = farm.exportCashCsv();
+    expect(csvText, contains('01/12/2026,5100,,Milk,Rajubhai'));
+    final again = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\n');
+    expect(await again.importCashCsv(csvText), 2);
+    expect(again.cash.map((e) => e.party), containsAll(['Rajubhai', 'Pump']));
+  });
+
+  test('a ward list shares as its name then one cow per line', () async {
+    final farm = await _farm(
+      'Gauri,7,Milking,,,,,,,,2,01/01/26\nKajal,3,Milking,,,,,,,,4,03/10/26\nNo Tag,,Dry,,,,,,,,1,01/01/25\n',
+    );
+    await farm.setWard(_id(farm, 'Gauri'), 'Pregnancy');
+    await farm.setWard(_id(farm, 'No Tag'), 'Pregnancy');
+    expect(farm.wardShareText('Pregnancy'), '${wardInfo('Pregnancy')!.label}\n\nGauri 7\nNo Tag');
   });
 
   test('cash book totals, CSV import from the sheet and export', () async {
@@ -288,7 +388,7 @@ void main() {
     expect(farm.cashParticulars, containsAll(['Chhash', 'Cash Software']));
     final out = farm.exportCashCsv().trim().split(RegExp(r'\r?\n'));
     expect(out[0], startsWith('Bal: 109435,111435,2000'));
-    expect(out[2], '29/12/2025,111000,,Cash Software');
+    expect(out[2], '29/12/2025,111000,,Cash Software,');
     await farm.deleteCash(farm.cash.first.id!);
     expect(farm.cash, hasLength(2));
   });
@@ -439,13 +539,26 @@ void main() {
       expect(farm.cash.map((e) => e.particulars), containsAll(['Rajubhai milk', 'Diesel']));
       expect(find.text('3,600'), findsOneWidget); // Bal
       expect(find.text('Diesel'), findsOneWidget);
+      tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first).clearSnackBars();
+      await settle(tester);
+      await tester.tap(find.widgetWithText(FloatingActionButton, 'Add'));
+      await settle(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Amount (₹)'), '400');
+      await tester.enterText(find.widgetWithText(TextField, 'Party'), 'Rajubhai');
+      await tester.enterText(find.widgetWithText(TextField, 'Particulars'), 'Chhash');
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(farm.cash.firstWhere((e) => e.particulars == 'Chhash').party, 'Rajubhai');
+      // Searching by party updates the totals on top.
+      await tester.enterText(find.widgetWithText(TextField, 'Search Party/Particulars'), 'raju');
+      await settle(tester);
+      expect(find.text('400'), findsWidgets); // Bal and Received
+      expect(find.text('Diesel'), findsNothing);
     });
 
     testWidgets('Coming up can be selected and shared', (tester) async {
       final farm = await start(tester);
-      await tester.runAsync(
-        () => farm.logAi(_id(farm, 'Gauri'), today().subtract(const Duration(days: 15)), 'Madhav'),
-      );
+      await tester.runAsync(() => farm.logAi(_id(farm, 'Gauri'), today().subtract(const Duration(days: 15)), 'Madhav'));
       await settle(tester);
       await tester.scrollUntilVisible(find.text('Select'), 200, scrollable: find.byType(Scrollable).first);
       await tester.tap(find.text('Select'));
@@ -462,6 +575,46 @@ void main() {
       await tester.tap(find.text('Milking & AI'));
       await settle(tester);
       expect(tester.takeException(), isNull);
+      expect(find.text('Kajal'), findsOneWidget);
+    });
+
+    testWidgets('More sits at the top right of Home, not in the tabs', (tester) async {
+      await start(tester);
+      expect(find.widgetWithText(NavigationDestination, 'More'), findsNothing);
+      await tester.tap(find.byTooltip('More'));
+      await settle(tester);
+      expect(find.text('Deceased cattle (0)'), findsOneWidget);
+      expect(find.text('Sold cattle (0)'), findsOneWidget);
+    });
+
+    testWidgets('pregnant cows are listed by due date, earliest first', (tester) async {
+      final farm = (await tester.runAsync(
+        () => _farm(
+          'Late,1,Milk-Pr,01/03/26,,20/12/26,,,,,2,01/01/25\n'
+          'Early,2,Dry-Pr,01/03/26,,05/12/26,,,,,2,01/01/25\n'
+          'Middle,3,Milk-Pr,01/03/26,,10/12/26,,,,,2,01/01/25\n',
+        ),
+      ))!;
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.5;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(CattleManagerApp(controller: farm));
+      await settle(tester);
+      await tester.tap(find.text('Pregnant'));
+      await settle(tester);
+      double y(String name) => tester.getTopLeft(find.text(name)).dy;
+      expect(y('Early'), lessThan(y('Middle')));
+      expect(y('Middle'), lessThan(y('Late')));
+    });
+
+    testWidgets('a ward page has a share button', (tester) async {
+      final farm = await start(tester);
+      await tester.runAsync(() => farm.setWard(_id(farm, 'Kajal'), 'ICU'));
+      await settle(tester);
+      await tester.scrollUntilVisible(find.text('ICU Ward'), 200, scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.text('ICU Ward'));
+      await settle(tester);
+      expect(find.byTooltip('Share list (WhatsApp)'), findsOneWidget);
       expect(find.text('Kajal'), findsOneWidget);
     });
   });

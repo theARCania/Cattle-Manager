@@ -102,7 +102,7 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
             onPressed: _save,
             child: const Text('Save', style: TextStyle(fontSize: 18)),
           ),
-          if (!_isNew && !_old.isSold) ...[
+          if (!_isNew && !_old.isGone) ...[
             const SizedBox(height: 16),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
@@ -113,6 +113,17 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
               onPressed: _sell,
               icon: const Icon(Icons.sell_outlined),
               label: Text(_old.sellLabel),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+                foregroundColor: Colors.black87,
+                textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+              ),
+              onPressed: _deceased,
+              icon: const Icon(Icons.heart_broken_outlined),
+              label: const Text('Mark deceased'),
             ),
           ],
           if (!_isNew) ...[
@@ -214,12 +225,53 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
     nav.popUntil((route) => route.isFirst);
   }
 
+  /// Died: leaves the herd and counts, stays in the mother's offspring list.
+  Future<void> _deceased() async {
+    var date = today();
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text('Deceased: ${_old.displayName}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DateField(
+                label: 'Date of death',
+                value: isoDate(date),
+                onChanged: (v) => setLocal(() => date = DateTime.tryParse(v ?? '') ?? date),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: note,
+                decoration: const InputDecoration(labelText: 'Cause / note (optional)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Mark deceased')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final nav = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await context.read<FarmController>().markDeceased(_old.id!, date, note.text);
+    messenger.showSnackBar(SnackBar(content: Text('${_old.displayName} moved to Deceased cattle.')));
+    nav.popUntil((route) => route.isFirst);
+  }
+
   Future<void> _delete() async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${_old.displayName}?'),
-        content: const Text('This removes it completely. To record a sale, use Sell instead.'),
+        content: const Text(
+          'This removes it completely, for an animal added by mistake. If it was sold or died, use Sell or Mark deceased instead.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),

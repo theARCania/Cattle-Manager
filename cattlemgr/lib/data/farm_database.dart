@@ -42,7 +42,7 @@ class FarmDatabase {
   /// Tables an older backup may not have yet.
   static const _optionalTables = {'lactation', 'cash'};
 
-  static const _version = 3;
+  static const _version = 4;
 
   static Future<FarmDatabase> open() async {
     // Windows/Linux have no native sqflite; use the bundled SQLite via FFI and
@@ -102,6 +102,8 @@ class FarmDatabase {
         comments TEXT,
         sold_date TEXT,
         sold_note TEXT,
+        deceased_date TEXT,
+        deceased_note TEXT,
         ward TEXT,
         photo TEXT,
         sort_order INTEGER NOT NULL DEFAULT 0
@@ -132,6 +134,7 @@ class FarmDatabase {
         date TEXT NOT NULL,
         morning REAL NOT NULL DEFAULT 0,
         evening REAL NOT NULL DEFAULT 0,
+        estimated INTEGER NOT NULL DEFAULT 0,
         UNIQUE(cattle_id, date)
       )''');
     await db.execute('''
@@ -154,7 +157,8 @@ class FarmDatabase {
       date TEXT NOT NULL,
       received REAL NOT NULL DEFAULT 0,
       paid REAL NOT NULL DEFAULT 0,
-      particulars TEXT NOT NULL DEFAULT ''
+      particulars TEXT NOT NULL DEFAULT '',
+      party TEXT NOT NULL DEFAULT ''
     )''');
 
   static Future<void> _createLactation(DatabaseExecutor db) => db.execute('''
@@ -184,6 +188,16 @@ class FarmDatabase {
     if (from < 3) {
       await db.execute('ALTER TABLE cattle ADD COLUMN photo TEXT');
       await _createCash(db);
+    }
+    if (from < 4) {
+      await db.execute('ALTER TABLE cattle ADD COLUMN deceased_date TEXT');
+      await db.execute('ALTER TABLE cattle ADD COLUMN deceased_note TEXT');
+      await db.execute('ALTER TABLE weekly_milk ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0');
+      // A cash table made by version 3 lacks the party column.
+      final cols = await db.rawQuery('PRAGMA table_info(cash)');
+      if (!cols.any((c) => c['name'] == 'party')) {
+        await db.execute("ALTER TABLE cash ADD COLUMN party TEXT NOT NULL DEFAULT ''");
+      }
     }
   }
 
@@ -289,6 +303,17 @@ class FarmDatabase {
 
   Future<void> undoSale(int id) =>
       db.update('cattle', {'sold_date': null, 'sold_note': null}, where: 'id = ?', whereArgs: [id]);
+
+  /// Died: leaves the herd and counts but stays in its mother's offspring.
+  Future<void> markDeceased(int id, String date, String? note) => db.update(
+    'cattle',
+    {'deceased_date': date, 'deceased_note': (note?.trim().isEmpty ?? true) ? null : note!.trim(), 'ward': null},
+    where: 'id = ?',
+    whereArgs: [id],
+  );
+
+  Future<void> undoDeceased(int id) =>
+      db.update('cattle', {'deceased_date': null, 'deceased_note': null}, where: 'id = ?', whereArgs: [id]);
 
   // --------------------------------------------------------------- breeding
 
@@ -482,7 +507,15 @@ class FarmDatabase {
   Future<List<Map<String, Object?>>> dailyMilk({int limit = 30}) =>
       db.query('daily_milk', orderBy: 'date DESC', limit: limit);
 
-  Future<void> saveWeeklyMilk(String date, Map<int, ({double morning, double evening})> entries) async {
+  /// Daily herd totals from [from] to [to], both inclusive.
+  Future<List<Map<String, Object?>>> dailyMilkBetween(String from, String to) =>
+      db.query('daily_milk', where: 'date >= ? AND date <= ?', whereArgs: [from, to], orderBy: 'date');
+
+  Future<void> saveWeeklyMilk(
+    String date,
+    Map<int, ({double morning, double evening})> entries, {
+    Set<int> estimated = const {},
+  }) async {
     await db.transaction((txn) async {
       for (final e in entries.entries) {
         await txn.insert('weekly_milk', {
@@ -490,6 +523,7 @@ class FarmDatabase {
           'date': date,
           'morning': e.value.morning,
           'evening': e.value.evening,
+          'estimated': estimated.contains(e.key) ? 1 : 0,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
     });
@@ -497,6 +531,10 @@ class FarmDatabase {
 
   Future<List<Map<String, Object?>>> weeklyMilkForDate(String date) =>
       db.query('weekly_milk', where: 'date = ?', whereArgs: [date]);
+
+  /// Every cow's Sunday entries before [date], newest first.
+  Future<List<Map<String, Object?>>> weeklyMilkBefore(String date) =>
+      db.query('weekly_milk', where: 'date < ?', whereArgs: [date], orderBy: 'date DESC');
 
   Future<List<Map<String, Object?>>> weeklyMilkForCow(int id, {int? limit = 12}) =>
       db.query('weekly_milk', where: 'cattle_id = ?', whereArgs: [id], orderBy: 'date DESC', limit: limit);
@@ -564,8 +602,15 @@ class FarmDatabase {
     required double received,
     required double paid,
     required String particulars,
+    String party = '',
   }) async {
-    final row = {'date': date, 'received': received, 'paid': paid, 'particulars': particulars.trim()};
+    final row = {
+      'date': date,
+      'received': received,
+      'paid': paid,
+      'particulars': particulars.trim(),
+      'party': party.trim(),
+    };
     if (id == null) return db.insert('cash', row);
     await db.update('cash', row, where: 'id = ?', whereArgs: [id]);
     return id;

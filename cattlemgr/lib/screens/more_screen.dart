@@ -29,6 +29,10 @@ class MoreScreen extends StatelessWidget {
           Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const SoldScreen()));
         }),
         const SizedBox(height: 8),
+        tile(Icons.heart_broken_outlined, 'Deceased cattle (${farm.deceased.length})', () {
+          Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const SoldScreen(deceased: true)));
+        }),
+        const SizedBox(height: 8),
         tile(Icons.backup_outlined, 'Save backup', () => _backup(context)),
         const SizedBox(height: 8),
         tile(Icons.restore, 'Restore backup', () => _restore(context)),
@@ -129,31 +133,37 @@ class MoreScreen extends StatelessWidget {
   }
 }
 
+/// Sold cattle, or with [deceased] the ones that died.
 class SoldScreen extends StatelessWidget {
-  const SoldScreen({super.key});
+  const SoldScreen({this.deceased = false, super.key});
+
+  final bool deceased;
 
   @override
   Widget build(BuildContext context) {
-    final sold = context.watch<FarmController>().sold;
+    final farm = context.watch<FarmController>();
+    final list = deceased ? farm.deceased : farm.sold;
+    final title = deceased ? 'Deceased cattle' : 'Sold cattle';
     return Scaffold(
-      appBar: AppBar(title: Text('Sold cattle (${sold.length})')),
-      body: sold.isEmpty
-          ? const Center(child: Text('No sold cattle', style: TextStyle(fontSize: 17)))
+      appBar: AppBar(title: Text('$title (${list.length})')),
+      body: list.isEmpty
+          ? Center(child: Text('No ${title.toLowerCase()}', style: const TextStyle(fontSize: 17)))
           : ListView.separated(
-              itemCount: sold.length,
+              itemCount: list.length,
               separatorBuilder: (_, _) => const Divider(height: 1),
               itemBuilder: (context, i) {
-                final c = sold[i];
+                final c = list[i];
+                final note = deceased ? c.deceasedNote : c.soldNote;
                 return ListTile(
                   title: Text(
                     '${c.displayName}${c.tag == null ? '' : '  ${c.tag}'}',
                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
-                  subtitle: Text(
-                    '${c.stage}${c.soldNote == null ? '' : ' · ${c.soldNote}'}',
-                    style: const TextStyle(fontSize: 15),
+                  subtitle: Text('${c.stage}${note == null ? '' : ' · $note'}', style: const TextStyle(fontSize: 15)),
+                  trailing: Text(
+                    displayDate(deceased ? c.deceasedDate : c.soldDate),
+                    style: const TextStyle(fontSize: 17),
                   ),
-                  trailing: Text(displayDate(c.soldDate), style: const TextStyle(fontSize: 17)),
                   onTap: () =>
                       Navigator.push(context, MaterialPageRoute<void>(builder: (_) => CattleScreen(cattleId: c.id!))),
                 );

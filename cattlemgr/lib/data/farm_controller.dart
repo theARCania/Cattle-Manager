@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/cash.dart';
 import '../models/cattle.dart';
+import '../models/milk_math.dart';
 import '../models/stages.dart';
 import '../utils/date_formatting.dart';
 import 'cash_csv.dart';
@@ -81,7 +82,7 @@ class FarmController extends ChangeNotifier {
     return list..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
-  int wardCount(String ward) => _all.where((c) => !c.isSold && c.ward == ward).length;
+  int wardCount(String ward) => _all.where((c) => !c.isGone && c.ward == ward).length;
 
   static Future<FarmController> initialize(FarmDatabase db) async {
     await db.seedFirstRun();
@@ -93,7 +94,7 @@ class FarmController extends ChangeNotifier {
   /// Active herd, grouped by stage in the sheet's order.
   List<Cattle> get herd {
     final order = {for (var i = 0; i < stages.length; i++) stages[i].short: i};
-    final list = _all.where((c) => !c.isSold).toList()
+    final list = _all.where((c) => !c.isGone).toList()
       ..sort((a, b) {
         final byStage = (order[a.stage] ?? 99).compareTo(order[b.stage] ?? 99);
         return byStage != 0 ? byStage : a.sortOrder.compareTo(b.sortOrder);
@@ -103,7 +104,10 @@ class FarmController extends ChangeNotifier {
 
   List<Cattle> get sold => _all.where((c) => c.isSold).toList()..sort((a, b) => b.soldDate!.compareTo(a.soldDate!));
 
-  int count(Set<String> stageSet) => _all.where((c) => !c.isSold && stageSet.contains(c.stage)).length;
+  List<Cattle> get deceased =>
+      _all.where((c) => c.isDeceased && !c.isSold).toList()..sort((a, b) => b.deceasedDate!.compareTo(a.deceasedDate!));
+
+  int count(Set<String> stageSet) => _all.where((c) => !c.isGone && stageSet.contains(c.stage)).length;
 
   Cattle? byId(int id) {
     for (final c in _all) {
@@ -118,6 +122,14 @@ class FarmController extends ChangeNotifier {
   String shareText(Iterable<Reminder> list) => [
     for (final r in list)
       [r.what, byId(r.cattleId)?.displayName ?? r.label, ?byId(r.cattleId)?.tag, displayDate(r.date)].join(' '),
+  ].join('\n');
+
+  /// The cows in a ward, to tell the workers on WhatsApp:
+  /// "ICU Ward", a blank line, then "Name Tag" per line.
+  String wardShareText(String ward) => [
+    wardInfo(ward)?.label ?? ward,
+    '',
+    for (final c in herd.where((c) => c.ward == ward)) [c.displayName, ?c.tag].join(' '),
   ].join('\n');
 
   // --------------------------------------------------------------- photos
@@ -152,8 +164,16 @@ class FarmController extends ChangeNotifier {
 
   List<CashEntry> cash = [];
 
-  Future<void> saveCash(CashEntry e) =>
-      _run(() => db.saveCash(id: e.id, date: e.date, received: e.received, paid: e.paid, particulars: e.particulars));
+  Future<void> saveCash(CashEntry e) => _run(
+    () => db.saveCash(
+      id: e.id,
+      date: e.date,
+      received: e.received,
+      paid: e.paid,
+      particulars: e.particulars,
+      party: e.party,
+    ),
+  );
   Future<void> deleteCash(int id) => _run(() => db.deleteCash(id));
 
   /// Adds the sheet's lines; returns how many were added.
@@ -161,7 +181,8 @@ class FarmController extends ChangeNotifier {
     final entries = CashCsv.parse(text);
     await _run(
       () => db.importCash([
-        for (final e in entries) {'date': e.date, 'received': e.received, 'paid': e.paid, 'particulars': e.particulars},
+        for (final e in entries)
+          {'date': e.date, 'received': e.received, 'paid': e.paid, 'particulars': e.particulars, 'party': e.party},
       ]),
     );
     return entries.length;
@@ -170,10 +191,15 @@ class FarmController extends ChangeNotifier {
   String exportCashCsv() => CashCsv.export(cash);
 
   /// Past particulars, most used first, for suggestions while typing.
-  List<String> get cashParticulars {
+  List<String> get cashParticulars => _byUse(cash.map((e) => e.particulars));
+
+  /// Past parties, most used first.
+  List<String> get cashParties => _byUse(cash.map((e) => e.party));
+
+  static List<String> _byUse(Iterable<String> values) {
     final counts = <String, int>{};
-    for (final e in cash) {
-      final t = e.particulars.trim();
+    for (final v in values) {
+      final t = v.trim();
       if (t.isNotEmpty) counts[t] = (counts[t] ?? 0) + 1;
     }
     return counts.keys.toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!));
@@ -188,7 +214,7 @@ class FarmController extends ChangeNotifier {
     final week = isoDate(now.add(const Duration(days: 7)));
     final fortnight = isoDate(now.add(const Duration(days: 14)));
     final list = <Reminder>[];
-    for (final c in _all.where((c) => !c.isSold)) {
+    for (final c in _all.where((c) => !c.isGone)) {
       final label = c.tag == null ? c.displayName : '${c.displayName} (${c.tag})';
       if (aiStages.contains(c.stage) && c.checkDate != null && c.checkDate!.compareTo(week) <= 0) {
         list.add(Reminder(c.checkDate!, 'Check', c.id!, label));
@@ -223,6 +249,7 @@ class FarmController extends ChangeNotifier {
         ),
       );
     }
+    list.removeWhere((r) => byId(r.cattleId)?.isGone ?? false);
     list.sort((a, b) => a.date.compareTo(b.date));
     reminders = list;
     notifyListeners();
@@ -245,6 +272,9 @@ class FarmController extends ChangeNotifier {
   Future<void> heatResult(int id, {required bool cameInHeat}) => _run(() => db.heatResult(id, cameInHeat: cameInHeat));
   Future<void> sell(int id, DateTime date, String? note) => _run(() => db.sell(id, isoDate(date), note));
   Future<void> undoSale(int id) => _run(() => db.undoSale(id));
+  Future<void> markDeceased(int id, DateTime date, String? note) =>
+      _run(() => db.markDeceased(id, isoDate(date), note));
+  Future<void> undoDeceased(int id) => _run(() => db.undoDeceased(id));
   Future<void> logAi(int id, DateTime date, String bull) => _run(() => db.logAi(id, isoDate(date), bull));
   Future<void> checkResult(int id, {required bool pregnant}) => _run(() => db.checkResult(id, pregnant: pregnant));
   Future<int?> calved(int id, DateTime date, {String? calfStage, String? calfName, String? calfTag}) =>
@@ -258,8 +288,32 @@ class FarmController extends ChangeNotifier {
   Future<void> saveDailyMilk(DateTime date, double morning, double evening) =>
       db.saveDailyMilk(isoDate(date), morning, evening).then((_) => notifyListeners());
 
-  Future<void> saveWeeklyMilk(DateTime date, Map<int, ({double morning, double evening})> entries) =>
-      db.saveWeeklyMilk(isoDate(date), entries).then((_) => notifyListeners());
+  Future<void> saveWeeklyMilk(
+    DateTime date,
+    Map<int, ({double morning, double evening})> entries, {
+    Set<int> estimated = const {},
+  }) => db.saveWeeklyMilk(isoDate(date), entries, estimated: estimated).then((_) => notifyListeners());
+
+  /// Morning ÷ evening for [sunday], from the herd's daily totals Mon–Sat
+  /// before it; falls back to the last 30 days, then to 1.
+  Future<double> morningRatioFor(DateTime sunday) async {
+    ({double morning, double evening}) row(Map<String, Object?> m) =>
+        (morning: (m['morning'] as num).toDouble(), evening: (m['evening'] as num).toDouble());
+    final day = isoDate(sunday);
+    final week = (await db.dailyMilkBetween(addDays(day, -6), addDays(day, -1))).map(row).toList();
+    if (week.any((d) => d.morning > 0 && d.evening > 0)) return morningRatio(week);
+    return morningRatio((await db.dailyMilkBetween(addDays(day, -30), day)).map(row));
+  }
+
+  /// Each cow's estimated Sunday evening: the average of her last [weeks]
+  /// Sunday evenings before [sunday].
+  Future<Map<int, double>> estimateEvenings(DateTime sunday, {int weeks = 4}) async {
+    final byCow = <int, List<double>>{};
+    for (final m in await db.weeklyMilkBefore(isoDate(sunday))) {
+      byCow.putIfAbsent((m['cattle_id']! as num).toInt(), () => []).add((m['evening']! as num).toDouble());
+    }
+    return {for (final e in byCow.entries) e.key: ?movingAverage(e.value, weeks: weeks)};
+  }
 
   String exportCsv() => CattleCsv.export(herd);
 

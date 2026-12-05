@@ -5,7 +5,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../data/farm_controller.dart';
+import '../models/cash.dart' show rupees;
 import '../models/cattle.dart';
+import '../models/milk_math.dart';
 import '../models/stages.dart';
 import '../utils/date_formatting.dart';
 import '../widgets/common.dart';
@@ -70,14 +72,23 @@ class _CattleScreenState extends State<CattleScreen> {
                 trailing: TextButton(onPressed: () => farm.undoSale(c.id!), child: const Text('Undo sale')),
               ),
             ),
+          if (c.isDeceased)
+            Card(
+              color: const Color(0xFFECEFF1),
+              child: ListTile(
+                title: Text('Died on ${displayDate(c.deceasedDate)}', style: const TextStyle(fontSize: 18)),
+                subtitle: c.deceasedNote == null ? null : Text(c.deceasedNote!),
+                trailing: TextButton(onPressed: () => farm.undoDeceased(c.id!), child: const Text('Undo')),
+              ),
+            ),
           Row(
             children: [
-              InkWell(onTap: c.isSold ? null : () => _changeStage(c), child: StageChip(c.stage, large: true)),
+              InkWell(onTap: c.isGone ? null : () => _changeStage(c), child: StageChip(c.stage, large: true)),
               const SizedBox(width: 12),
-              if (!c.isSold) TextButton(onPressed: () => _changeStage(c), child: const Text('Change stage')),
+              if (!c.isGone) TextButton(onPressed: () => _changeStage(c), child: const Text('Change stage')),
             ],
           ),
-          if (!c.isSold)
+          if (!c.isGone)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Row(
@@ -105,10 +116,10 @@ class _CattleScreenState extends State<CattleScreen> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (!c.isSold) ..._actions(c, x),
+                  if (!c.isGone) ..._actions(c, x),
                   _Section(
                     title: 'Health',
-                    action: c.isSold
+                    action: c.isGone
                         ? null
                         : TextButton.icon(
                             onPressed: () => _addHealth(c),
@@ -153,6 +164,11 @@ class _CattleScreenState extends State<CattleScreen> {
                               l['calving_date']! as String,
                               i == 0 ? null : x.lactations[i - 1]['calving_date'] as String?,
                             ),
+                            total: x.totalBetween(
+                              l['calving_date']! as String,
+                              i == 0 ? null : x.lactations[i - 1]['calving_date'] as String?,
+                              milkingNow: i == 0 && c.isMilking && !c.isGone,
+                            ),
                           ),
                       ],
                     ),
@@ -165,6 +181,7 @@ class _CattleScreenState extends State<CattleScreen> {
                             m['date'] as String?,
                             (m['morning'] as num).toDouble(),
                             (m['evening'] as num).toDouble(),
+                            estimated: m['estimated'] == 1,
                           ),
                       ],
                     ),
@@ -181,6 +198,7 @@ class _CattleScreenState extends State<CattleScreen> {
                                 if (o.dob != null) 'Born ${displayDate(o.dob)}',
                                 if (o.father != null) 'Father ${o.father}',
                                 if (o.isSold) 'Sold',
+                                if (o.isDeceased) 'Died ${displayDate(o.deceasedDate)}',
                               ].join(' · '),
                             ),
                             trailing: StageChip(o.stage),
@@ -542,6 +560,17 @@ class _Extras {
     );
     return (avg: sum / rows.length, sundays: rows.length);
   }
+
+  /// Total litres of the lactation that began at [from] (see [lactationTotal]).
+  ({double total, int days})? totalBetween(String from, String? until, {required bool milkingNow}) {
+    final tests = [
+      for (final m in milk)
+        if ((m['date']! as String).compareTo(from) >= 0 &&
+            (until == null || (m['date']! as String).compareTo(until) < 0))
+          (date: m['date']! as String, litres: (m['morning']! as num).toDouble() + (m['evening']! as num).toDouble()),
+    ];
+    return lactationTotal(calving: from, tests: tests, ongoing: until == null && milkingNow);
+  }
 }
 
 class _Fields extends StatelessWidget {
@@ -627,20 +656,25 @@ class _Section extends StatelessWidget {
 }
 
 class _MilkLine extends StatelessWidget {
-  const _MilkLine(this.date, this.morning, this.evening);
+  const _MilkLine(this.date, this.morning, this.evening, {this.estimated = false});
 
   final String? date;
   final double morning;
   final double evening;
+
+  /// Filled in by Autofill rather than measured.
+  final bool estimated;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 4),
     child: Row(
       children: [
-        Expanded(child: Text(displayDate(date), style: const TextStyle(fontSize: 16))),
+        Expanded(
+          child: Text('${displayDate(date)}${estimated ? '  (est.)' : ''}', style: const TextStyle(fontSize: 16)),
+        ),
         Text(
-          'Evening ${_l(evening)} L   Day ${_l(morning + evening)} L',
+          'Morn ${_l(morning)}  Eve ${_l(evening)}  Day ${_l(morning + evening)} L',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ],
@@ -651,11 +685,12 @@ class _MilkLine extends StatelessWidget {
 String _l(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
 
 class _LactationTile extends StatelessWidget {
-  const _LactationTile({required this.lactation, required this.calf, required this.milk});
+  const _LactationTile({required this.lactation, required this.calf, required this.milk, required this.total});
 
   final Map<String, Object?> lactation;
   final Cattle? calf;
   final ({double avg, int sundays})? milk;
+  final ({double total, int days})? total;
 
   @override
   Widget build(BuildContext context) {
@@ -667,6 +702,7 @@ class _LactationTile extends StatelessWidget {
       milk == null
           ? 'Avg milk: no Sunday entries yet'
           : 'Avg milk: ${_l(milk!.avg)} L/day  (${milk!.sundays} Sunday${milk!.sundays == 1 ? '' : 's'})',
+      if (total != null) 'Total milk: ${rupees(total!.total.roundToDouble())} L  (${total!.days} days)',
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -696,7 +732,7 @@ class _Photo extends StatelessWidget {
   Widget build(BuildContext context) {
     final f = file;
     if (f == null || !f.existsSync()) {
-      if (cattle.isSold) return const SizedBox.shrink();
+      if (cattle.isGone) return const SizedBox.shrink();
       return OutlinedButton.icon(
         style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
         onPressed: onEdit,
@@ -718,7 +754,7 @@ class _Photo extends StatelessWidget {
             child: Image.file(f, height: 230, width: double.infinity, fit: BoxFit.cover),
           ),
         ),
-        if (!cattle.isSold)
+        if (!cattle.isGone)
           Positioned(
             right: 8,
             bottom: 8,

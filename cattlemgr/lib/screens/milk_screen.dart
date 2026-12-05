@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../data/farm_controller.dart';
+import '../models/cattle.dart';
 import '../utils/date_formatting.dart';
 import '../widgets/common.dart';
 
@@ -149,24 +150,62 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
   late DateTime _date = today().subtract(Duration(days: today().weekday % 7));
   final _fields = <int, TextEditingController>{};
 
+  /// Cows whose evening was filled in by Autofill, not measured.
+  final _estimated = <int>{};
+
+  /// Morning ÷ evening from the herd's Mon–Sat totals.
+  double _ratio = 1;
+
   @override
   void initState() {
     super.initState();
     _loadExisting();
   }
 
+  @override
+  void dispose() {
+    for (final f in _fields.values) {
+      f.dispose();
+    }
+    super.dispose();
+  }
+
   Future<void> _loadExisting() async {
-    final rows = await context.read<FarmController>().db.weeklyMilkForDate(isoDate(_date));
+    final farm = context.read<FarmController>();
+    final rows = await farm.db.weeklyMilkForDate(isoDate(_date));
+    final ratio = await farm.morningRatioFor(_date);
     for (final f in _fields.values) {
       f.clear();
     }
+    _estimated.clear();
     for (final r in rows) {
-      _field((r['cattle_id']! as num).toInt()).text = _l((r['evening']! as num).toDouble());
+      final id = (r['cattle_id']! as num).toInt();
+      _field(id).text = _l((r['evening']! as num).toDouble());
+      if (r['estimated'] == 1) _estimated.add(id);
     }
-    if (mounted) setState(() {});
+    if (mounted) setState(() => _ratio = ratio);
   }
 
   TextEditingController _field(int id) => _fields.putIfAbsent(id, TextEditingController.new);
+
+  /// Fills every empty box with the cow's average of her last 4 Sundays.
+  Future<void> _autofill(List<Cattle> cows) async {
+    final guesses = await context.read<FarmController>().estimateEvenings(_date);
+    var filled = 0;
+    setState(() {
+      for (final c in cows) {
+        final f = _field(c.id!);
+        final g = guesses[c.id!];
+        if (g == null || f.text.trim().isNotEmpty) continue;
+        f.text = g.toStringAsFixed(1);
+        _estimated.add(c.id!);
+        filled++;
+      }
+    });
+    if (!mounted) return;
+    final missing = cows.where((c) => _field(c.id!).text.trim().isEmpty).length;
+    toast(context, 'Filled $filled cows from past weeks${missing == 0 ? '' : ' · $missing have no past entries'}');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -176,15 +215,35 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(12),
-            child: DateField(
-              label: 'Date',
-              value: isoDate(_date),
-              onChanged: (v) {
-                if (v == null) return;
-                _date = DateTime.parse(v);
-                _loadExisting();
-              },
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: DateField(
+                    label: 'Date',
+                    value: isoDate(_date),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      _date = DateTime.parse(v);
+                      _loadExisting();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+                  onPressed: () => _autofill(cows),
+                  icon: const Icon(Icons.auto_fix_high),
+                  label: const Text('Autofill', style: TextStyle(fontSize: 16)),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Text(
+              'Morning = Evening × ${_ratio.toStringAsFixed(2)}  (herd Mon–Sat)',
+              style: const TextStyle(fontSize: 15, color: Colors.black54),
             ),
           ),
           Expanded(
@@ -195,18 +254,38 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
               itemBuilder: (context, i) {
                 final c = cows[i];
                 final f = _field(c.id!);
+                final evening = double.tryParse(f.text.trim());
+                final est = _estimated.contains(c.id!);
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Row(
                     children: [
                       Expanded(
                         flex: 3,
-                        child: Text(
-                          c.tag == null ? c.displayName : '${c.displayName} ${c.tag}',
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              c.tag == null ? c.displayName : '${c.displayName} ${c.tag}',
+                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                            ),
+                            if (evening != null)
+                              Text(
+                                'Morning ${_l(evening * _ratio)} · Day ${_l(evening * (1 + _ratio))} L'
+                                '${est ? '  (est.)' : ''}',
+                                style: TextStyle(fontSize: 14, color: est ? Colors.orange.shade800 : Colors.black54),
+                              ),
+                          ],
                         ),
                       ),
-                      Expanded(flex: 2, child: _box(f, 'Evening (L)')),
+                      Expanded(
+                        flex: 2,
+                        child: _box(
+                          f,
+                          est ? 'Evening (est.)' : 'Evening (L)',
+                          (_) => setState(() => _estimated.remove(c.id!)),
+                        ),
+                      ),
                     ],
                   ),
                 );
@@ -222,9 +301,13 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
             final f = _field(c.id!);
             final litres = double.tryParse(f.text.trim());
             if (litres == null) continue;
-            entries[c.id!] = (morning: litres, evening: litres);
+            entries[c.id!] = (morning: double.parse((litres * _ratio).toStringAsFixed(2)), evening: litres);
           }
-          await context.read<FarmController>().saveWeeklyMilk(_date, entries);
+          await context.read<FarmController>().saveWeeklyMilk(
+            _date,
+            entries,
+            estimated: _estimated.intersection(entries.keys.toSet()),
+          );
           if (!context.mounted) return;
           toast(context, 'Saved ${entries.length} cows');
           Navigator.pop(context);
@@ -235,11 +318,12 @@ class _WeeklyMilkScreenState extends State<WeeklyMilkScreen> {
     );
   }
 
-  Widget _box(TextEditingController c, String label) => TextField(
+  Widget _box(TextEditingController c, String label, ValueChanged<String> onChanged) => TextField(
     controller: c,
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
     textAlign: TextAlign.center,
     style: const TextStyle(fontSize: 18),
     decoration: InputDecoration(labelText: label, isDense: true),
+    onChanged: onChanged,
   );
 }

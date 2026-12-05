@@ -40,6 +40,22 @@ class _HerdScreenState extends State<HerdScreen> {
       if (q.isEmpty) return true;
       return c.name.toLowerCase().contains(q) || (c.tag ?? '') == q;
     }).toList();
+    // Pregnant: earliest due date first. AI: earliest check date first.
+    final only = widget.only;
+    final String? Function(Cattle)? dateOf = only == null || only.isEmpty
+        ? null
+        : only.every(pregnantStages.contains)
+        ? (c) => c.dueDate
+        : only.every(aiStages.contains)
+        ? (c) => c.checkDate
+        : null;
+    if (dateOf != null) {
+      list.sort((a, b) {
+        final x = dateOf(a), y = dateOf(b);
+        if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+        return x.compareTo(y);
+      });
+    }
 
     return Column(
       children: [

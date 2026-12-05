@@ -107,7 +107,7 @@ class _Shell extends StatefulWidget {
 class _ShellState extends State<_Shell> {
   int _tab = 0;
 
-  static const _titles = ['Krishna Gir Gaushala', 'Milk', 'Cash', 'More'];
+  static const _titles = ['Krishna Gir Gaushala', 'Milk', 'Cash'];
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -124,8 +124,24 @@ class _ShellState extends State<_Shell> {
           Flexible(child: Text(_titles[_tab], overflow: TextOverflow.ellipsis)),
         ],
       ),
+      actions: [
+        if (_tab == 0)
+          IconButton(
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert, size: 28),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('More')),
+                  body: const MoreScreen(),
+                ),
+              ),
+            ),
+          ),
+      ],
     ),
-    body: IndexedStack(index: _tab, children: const [HomeScreen(), MilkScreen(), CashScreen(), MoreScreen()]),
+    body: IndexedStack(index: _tab, children: const [HomeScreen(), MilkScreen(), CashScreen()]),
     bottomNavigationBar: NavigationBar(
       selectedIndex: _tab,
       onDestinationSelected: (i) => setState(() => _tab = i),
@@ -141,7 +157,6 @@ class _ShellState extends State<_Shell> {
           selectedIcon: Icon(Icons.account_balance_wallet),
           label: 'Cash',
         ),
-        NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
       ],
     ),
   );

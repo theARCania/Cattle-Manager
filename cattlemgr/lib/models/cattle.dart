@@ -19,6 +19,8 @@ class Cattle {
     this.comments,
     this.soldDate,
     this.soldNote,
+    this.deceasedDate,
+    this.deceasedNote,
     this.ward,
     this.photo,
     this.sortOrder = 0,
@@ -43,6 +45,10 @@ class Cattle {
   final String? soldDate;
   final String? soldNote;
 
+  /// Set when the animal died. Kept out of [toMap]: only markDeceased/undo change it.
+  final String? deceasedDate;
+  final String? deceasedNote;
+
   /// ICU / Pregnancy / Delivery, or null when not in a ward.
   final String? ward;
 
@@ -51,6 +57,10 @@ class Cattle {
   final int sortOrder;
 
   bool get isSold => soldDate != null;
+  bool get isDeceased => deceasedDate != null;
+
+  /// Sold or died: no longer in the herd or the counts.
+  bool get isGone => isSold || isDeceased;
   bool get isMale => maleStages.contains(stage);
   bool get isMilking => milkingStages.contains(stage);
   bool get isCow => milkingStages.contains(stage) || dryStages.contains(stage);
@@ -87,6 +97,8 @@ class Cattle {
     comments: map['comments'] as String?,
     soldDate: map['sold_date'] as String?,
     soldNote: map['sold_note'] as String?,
+    deceasedDate: map['deceased_date'] as String?,
+    deceasedNote: map['deceased_note'] as String?,
     ward: map['ward'] as String?,
     photo: map['photo'] as String?,
     sortOrder: (map['sort_order'] as num?)?.toInt() ?? 0,

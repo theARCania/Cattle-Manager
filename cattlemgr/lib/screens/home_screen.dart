@@ -24,11 +24,21 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Null when not selecting; otherwise the keys of the ticked reminders.
   Set<String>? _picked;
 
-  void _openList(String title, Widget body) => Navigator.push(
+  void _openList(String title, Widget body, {String? shareWard}) => Navigator.push(
     context,
     MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: Text(title)),
+      builder: (context) => Scaffold(
+        appBar: AppBar(
+          title: Text(title),
+          actions: [
+            if (shareWard != null)
+              IconButton(
+                tooltip: 'Share list (WhatsApp)',
+                icon: const Icon(Icons.share),
+                onPressed: () => shareText(context, context.read<FarmController>().wardShareText(shareWard)),
+              ),
+          ],
+        ),
         body: body,
       ),
     ),
@@ -102,7 +112,7 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             for (final w in wards)
               _Tile(
-                onTap: () => _openList(w.label, HerdScreen(ward: w.key)),
+                onTap: () => _openList(w.label, HerdScreen(ward: w.key), shareWard: w.key),
                 top: Text(
                   '${farm.wardCount(w.key)}',
                   style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: w.color),
