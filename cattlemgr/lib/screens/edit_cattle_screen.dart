@@ -168,6 +168,7 @@ class _EditCattleScreenState extends State<EditCattleScreen> {
         soldDate: _old.soldDate,
         soldNote: _old.soldNote,
         ward: _old.ward,
+        photo: _old.photo,
         sortOrder: _old.sortOrder,
       ),
     );

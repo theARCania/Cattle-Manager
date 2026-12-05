@@ -4,6 +4,7 @@ import 'package:cattlemgr/data/cattle_csv.dart';
 import 'package:cattlemgr/data/farm_controller.dart';
 import 'package:cattlemgr/data/farm_database.dart';
 import 'package:cattlemgr/main.dart';
+import 'package:cattlemgr/models/cash.dart';
 import 'package:cattlemgr/models/stages.dart';
 import 'package:cattlemgr/utils/date_formatting.dart';
 import 'package:flutter/material.dart';
@@ -265,6 +266,60 @@ void main() {
     expect(kajal.ward, isNull);
     expect((await db.lactations(kajal.id!)).single['lact_no'], 4);
     expect((await db.breedingHistory(kajal.id!)).single['heat'], 'No heat');
+    expect(kajal.photo, isNull);
+    expect(await db.cashEntries(), isEmpty);
+  });
+
+  test('cash book totals, CSV import from the sheet and export', () async {
+    final farm = await _farm('Gauri,7,Milking,,,,,,,,2,01/01/26\n');
+    const sheet =
+        'Bal: 38660,"2,123,907.00","2,085,247.00",\n'
+        'Date,Received,Paid,Particulars\n'
+        '29/12/2025,"111,000.00",,Cash Software\n'
+        '30/12/2025,,2000,Rambhai upad\n'
+        '30/12/2025,435,,Chhash\n'
+        ',,,\n';
+    expect(await farm.importCashCsv(sheet), 3);
+    expect(farm.cash.first.date, '2025-12-30');
+    final balance = farm.cash.fold<double>(0, (t, e) => t + e.received - e.paid);
+    expect(balance, 109435);
+    expect(rupees(2123907), '21,23,907');
+    expect(rupees(38660.5), '38,660.50');
+    expect(farm.cashParticulars, containsAll(['Chhash', 'Cash Software']));
+    final out = farm.exportCashCsv().trim().split(RegExp(r'\r?\n'));
+    expect(out[0], startsWith('Bal: 109435,111435,2000'));
+    expect(out[2], '29/12/2025,111000,,Cash Software');
+    await farm.deleteCash(farm.cash.first.id!);
+    expect(farm.cash, hasLength(2));
+  });
+
+  test('photos are kept in the app folder and travel with the backup', () async {
+    final dir = await Directory.systemTemp.createTemp('cattle-photos');
+    addTearDown(() => dir.delete(recursive: true));
+    final db = await FarmDatabase.openForTesting(dataDir: dir.path);
+    addTearDown(db.close);
+    await db.seedFirstRun(csvOverride: '${_header}Gauri,7,Milking,,,,,,,,2,01/01/26\n');
+    final farm = FarmController(db);
+    await farm.refresh();
+    final id = _id(farm, 'Gauri');
+    final picked = File('${dir.path}/picked.jpg')..writeAsBytesSync([1, 2, 3, 4]);
+    await farm.setPhoto(id, picked.path);
+    final first = farm.photoFile(farm.byId(id)!)!;
+    expect(first.readAsBytesSync(), [1, 2, 3, 4]);
+    await farm.saveCash(const CashEntry(date: '2026-12-05', paid: 1500, particulars: 'Diesel'));
+    final backup = await farm.backupJson();
+
+    await farm.removePhoto(id);
+    expect(first.existsSync(), isFalse);
+    await farm.restoreJson(backup);
+    expect(farm.photoFile(farm.byId(id)!)!.readAsBytesSync(), [1, 2, 3, 4]);
+    expect(farm.cash.single.particulars, 'Diesel');
+  });
+
+  test('coming-up reminders share as one line each', () async {
+    final farm = await _farm('Kajal,3,Milk-Ai,18/10/26,${displayDate(isoDate(today()))},,Keshav.1,,,,4,03/10/26\n');
+    final text = farm.shareText(farm.reminders.where((r) => r.what == 'Check'));
+    expect(text, 'Check Kajal 3 ${displayDate(isoDate(today()))}');
   });
 
   group('screens opened from the shell', () {
@@ -288,10 +343,12 @@ void main() {
       return farm;
     }
 
-    testWidgets('cow card opens from the herd list', (tester) async {
+    testWidgets('cow card opens from the home search', (tester) async {
       await start(tester);
-      await tester.tap(find.text('Herd').last);
+      expect(find.text('Herd'), findsNothing);
+      await tester.tap(find.text('Search name or tag'));
       await settle(tester);
+      expect(find.text('Gauri'), findsOneWidget);
       await tester.tap(find.text('Kajal'));
       await settle(tester);
       expect(tester.takeException(), isNull);
@@ -302,12 +359,14 @@ void main() {
       await settle(tester);
       await tester.scrollUntilVisible(find.text('Sell Cow'), 300, scrollable: find.byType(Scrollable).first);
       expect(find.text('Sell Cow'), findsOneWidget);
+      await tester.pageBack();
+      await settle(tester);
+      expect(find.text('Add photo'), findsOneWidget);
     });
 
     testWidgets('Add Event gives a deworming to all cows at once', (tester) async {
       final farm = await start(tester);
-      await tester.tap(find.text('Herd').last);
-      await settle(tester);
+      await tester.scrollUntilVisible(find.text('Add'), 200, scrollable: find.byType(Scrollable).first);
       await tester.tap(find.text('Add'));
       await settle(tester);
       await tester.tap(find.text('Add Event'));
@@ -327,8 +386,7 @@ void main() {
 
     testWidgets('a new cow can be added', (tester) async {
       final farm = await start(tester);
-      await tester.tap(find.text('Herd').last);
-      await settle(tester);
+      await tester.scrollUntilVisible(find.text('Add'), 200, scrollable: find.byType(Scrollable).first);
       await tester.tap(find.text('Add'));
       await settle(tester);
       await tester.tap(find.text('Add Cattle'));
@@ -360,6 +418,43 @@ void main() {
       final id = _id(farm, 'Gauri');
       final rows = (await tester.runAsync(() => farm.db.weeklyMilkForCow(id)))!;
       expect(rows.single['morning'], 5);
+    });
+
+    testWidgets('Cash tab: add a payment and see the balance', (tester) async {
+      final farm = await start(tester);
+      await tester.tap(find.text('Cash').last);
+      await settle(tester);
+      await tester.tap(find.text('Add').last);
+      await settle(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Amount (₹)'), '5100');
+      await tester.enterText(find.widgetWithText(TextField, 'Particulars'), 'Rajubhai milk');
+      await tester.tap(find.text('Save & add another'));
+      await settle(tester);
+      await tester.tap(find.text('Paid'));
+      await tester.enterText(find.widgetWithText(TextField, 'Amount (₹)'), '1500');
+      await tester.enterText(find.widgetWithText(TextField, 'Particulars'), 'Diesel');
+      await tester.tap(find.text('Save'));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(farm.cash.map((e) => e.particulars), containsAll(['Rajubhai milk', 'Diesel']));
+      expect(find.text('3,600'), findsOneWidget); // Bal
+      expect(find.text('Diesel'), findsOneWidget);
+    });
+
+    testWidgets('Coming up can be selected and shared', (tester) async {
+      final farm = await start(tester);
+      await tester.runAsync(
+        () => farm.logAi(_id(farm, 'Gauri'), today().subtract(const Duration(days: 15)), 'Madhav'),
+      );
+      await settle(tester);
+      await tester.scrollUntilVisible(find.text('Select'), 200, scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.text('Select'));
+      await settle(tester);
+      expect(find.byType(Checkbox), findsWidgets);
+      await tester.tap(find.text('All'));
+      await settle(tester);
+      expect(find.textContaining('Share '), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('home count row opens its list', (tester) async {

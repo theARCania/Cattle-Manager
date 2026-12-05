@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
+import '../models/cash.dart';
 import '../models/cattle.dart';
 import '../models/stages.dart';
 import '../utils/date_formatting.dart';
+import 'cash_csv.dart';
 import 'cattle_csv.dart';
 import 'farm_database.dart';
 
@@ -15,6 +19,9 @@ class Reminder {
   final String what;
   final int cattleId;
   final String label;
+
+  /// Identity for selecting reminders on the home screen.
+  String get key => '$what|$cattleId|$date';
 
   bool get overdue => date.compareTo(isoDate(today())) < 0;
 }
@@ -105,8 +112,76 @@ class FarmController extends ChangeNotifier {
     return null;
   }
 
+  // ------------------------------------------------------------ reminders
+
+  /// Lines to send on WhatsApp: "Check Kajal 3 01/01/27".
+  String shareText(Iterable<Reminder> list) => [
+    for (final r in list)
+      [r.what, byId(r.cattleId)?.displayName ?? r.label, ?byId(r.cattleId)?.tag, displayDate(r.date)].join(' '),
+  ].join('\n');
+
+  // --------------------------------------------------------------- photos
+
+  Directory? get _photoDir => db.dataDir == null ? null : Directory(p.join(db.dataDir!, 'photos'));
+
+  File? photoFile(Cattle c) => c.photo == null || _photoDir == null ? null : File(p.join(_photoDir!.path, c.photo!));
+
+  /// Copies the picked image into the app's own folder and links it to the cow.
+  Future<void> setPhoto(int id, String sourcePath) async {
+    final dir = _photoDir;
+    if (dir == null) throw StateError('No folder for photos');
+    await dir.create(recursive: true);
+    final ext = p.extension(sourcePath).isEmpty ? '.jpg' : p.extension(sourcePath).toLowerCase();
+    final name = '$id-${DateTime.now().millisecondsSinceEpoch}$ext';
+    await File(sourcePath).copy(p.join(dir.path, name));
+    await _deletePhotoFile(byId(id));
+    await _run(() => db.setPhoto(id, name));
+  }
+
+  Future<void> removePhoto(int id) async {
+    await _deletePhotoFile(byId(id));
+    await _run(() => db.setPhoto(id, null));
+  }
+
+  Future<void> _deletePhotoFile(Cattle? c) async {
+    final f = c == null ? null : photoFile(c);
+    if (f != null && await f.exists()) await f.delete();
+  }
+
+  // ----------------------------------------------------------------- cash
+
+  List<CashEntry> cash = [];
+
+  Future<void> saveCash(CashEntry e) =>
+      _run(() => db.saveCash(id: e.id, date: e.date, received: e.received, paid: e.paid, particulars: e.particulars));
+  Future<void> deleteCash(int id) => _run(() => db.deleteCash(id));
+
+  /// Adds the sheet's lines; returns how many were added.
+  Future<int> importCashCsv(String text) async {
+    final entries = CashCsv.parse(text);
+    await _run(
+      () => db.importCash([
+        for (final e in entries) {'date': e.date, 'received': e.received, 'paid': e.paid, 'particulars': e.particulars},
+      ]),
+    );
+    return entries.length;
+  }
+
+  String exportCashCsv() => CashCsv.export(cash);
+
+  /// Past particulars, most used first, for suggestions while typing.
+  List<String> get cashParticulars {
+    final counts = <String, int>{};
+    for (final e in cash) {
+      final t = e.particulars.trim();
+      if (t.isNotEmpty) counts[t] = (counts[t] ?? 0) + 1;
+    }
+    return counts.keys.toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+  }
+
   Future<void> refresh() async {
     _all = await db.allCattle();
+    cash = (await db.cashEntries()).map(CashEntry.fromMap).toList();
     dewormDays = await db.intSetting('deworm_days') ?? defaultDewormDays;
     vaccineDays = await db.intSetting('vaccine_days') ?? defaultVaccineDays;
     final now = today();
@@ -160,7 +235,11 @@ class FarmController extends ChangeNotifier {
   }
 
   Future<int> save(Cattle c) => _run(() => db.saveCattle(c));
-  Future<void> delete(int id) => _run(() => db.deleteCattle(id));
+  Future<void> delete(int id) async {
+    await _deletePhotoFile(byId(id));
+    await _run(() => db.deleteCattle(id));
+  }
+
   Future<void> setStage(int id, String stage) => _run(() => db.setStage(id, stage));
   Future<void> setWard(int id, String? ward) => _run(() => db.setWard(id, ward));
   Future<void> heatResult(int id, {required bool cameInHeat}) => _run(() => db.heatResult(id, cameInHeat: cameInHeat));
@@ -184,13 +263,33 @@ class FarmController extends ChangeNotifier {
 
   String exportCsv() => CattleCsv.export(herd);
 
-  Future<String> backupJson() async => const JsonEncoder.withIndent(' ')
-      .convert({'format': 'cattle-manager-v2', 'created': DateTime.now().toIso8601String(), ...await db.exportAll()});
+  /// Everything, photos included (as base64), in one file.
+  Future<String> backupJson() async {
+    final photos = <String, String>{};
+    for (final c in _all) {
+      final f = photoFile(c);
+      if (f != null && await f.exists()) photos[c.photo!] = base64Encode(await f.readAsBytes());
+    }
+    return const JsonEncoder.withIndent(' ').convert({
+      'format': 'cattle-manager-v2',
+      'created': DateTime.now().toIso8601String(),
+      ...await db.exportAll(),
+      'photos': photos,
+    });
+  }
 
   Future<void> restoreJson(String text) async {
     final data = jsonDecode(text);
     if (data is! Map<String, Object?> || data['format'] != 'cattle-manager-v2') {
       throw const FormatException('This is not a Krishna Gir Gaushala backup file.');
+    }
+    final photos = data['photos'];
+    final dir = _photoDir;
+    if (photos is Map && dir != null) {
+      await dir.create(recursive: true);
+      for (final e in photos.entries) {
+        await File(p.join(dir.path, p.basename('${e.key}'))).writeAsBytes(base64Decode('${e.value}'));
+      }
     }
     await _run(() => db.restoreAll(data));
   }

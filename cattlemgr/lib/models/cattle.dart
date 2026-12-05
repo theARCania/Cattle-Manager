@@ -20,6 +20,7 @@ class Cattle {
     this.soldDate,
     this.soldNote,
     this.ward,
+    this.photo,
     this.sortOrder = 0,
   });
 
@@ -44,6 +45,9 @@ class Cattle {
 
   /// ICU / Pregnancy / Delivery, or null when not in a ward.
   final String? ward;
+
+  /// File name of the cow's photo inside the app's photos folder.
+  final String? photo;
   final int sortOrder;
 
   bool get isSold => soldDate != null;
@@ -84,6 +88,7 @@ class Cattle {
     soldDate: map['sold_date'] as String?,
     soldNote: map['sold_note'] as String?,
     ward: map['ward'] as String?,
+    photo: map['photo'] as String?,
     sortOrder: (map['sort_order'] as num?)?.toInt() ?? 0,
   );
 
@@ -105,6 +110,7 @@ class Cattle {
     'sold_date': soldDate,
     'sold_note': _clean(soldNote),
     'ward': _clean(ward),
+    'photo': photo,
     'sort_order': sortOrder,
   };
 

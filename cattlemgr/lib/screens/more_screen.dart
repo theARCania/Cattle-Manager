@@ -1,12 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../data/farm_controller.dart';
 import '../utils/date_formatting.dart';
@@ -89,24 +85,11 @@ class MoreScreen extends StatelessWidget {
     await farm.setNextDueDays(deworm: d, vaccine: v);
   }
 
-  /// Phone: share sheet (WhatsApp, Drive…). Laptop: a normal "Save as" dialog.
-  Future<void> _share(BuildContext context, String name, String text) async {
-    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-      final saved = await FilePicker.saveFile(fileName: name, bytes: utf8.encode(text));
-      if (saved != null && context.mounted) toast(context, 'Saved $name');
-      return;
-    }
-    final dir = await getTemporaryDirectory();
-    final path = p.join(dir.path, name);
-    await File(path).writeAsString(text, flush: true);
-    await SharePlus.instance.share(ShareParams(title: name, files: [XFile(path)]));
-  }
-
   Future<void> _backup(BuildContext context) async {
     try {
       final json = await context.read<FarmController>().backupJson();
       if (!context.mounted) return;
-      await _share(context, 'cattle-backup-${isoDate(today())}.json', json);
+      await shareFile(context, 'cattle-backup-${isoDate(today())}.json', json);
     } catch (e) {
       if (context.mounted) toast(context, 'Backup failed: $e');
     }
@@ -114,7 +97,7 @@ class MoreScreen extends StatelessWidget {
 
   Future<void> _exportCsv(BuildContext context) async {
     try {
-      await _share(context, 'herd-${isoDate(today())}.csv', context.read<FarmController>().exportCsv());
+      await shareFile(context, 'herd-${isoDate(today())}.csv', context.read<FarmController>().exportCsv());
     } catch (e) {
       if (context.mounted) toast(context, 'Export failed: $e');
     }

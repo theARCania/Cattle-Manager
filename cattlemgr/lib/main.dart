@@ -3,9 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'data/farm_controller.dart';
 import 'data/farm_database.dart';
-import 'screens/edit_cattle_screen.dart';
-import 'screens/health_event_screen.dart';
-import 'screens/herd_screen.dart';
+import 'screens/cash_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/milk_screen.dart';
 import 'screens/more_screen.dart';
@@ -108,46 +106,8 @@ class _Shell extends StatefulWidget {
 
 class _ShellState extends State<_Shell> {
   int _tab = 0;
-  bool _addOpen = false;
 
-  /// "Add" opens into Add Cattle and Add Event (vaccination / deworming).
-  Widget _addButton(BuildContext context) {
-    void open(Widget screen) {
-      setState(() => _addOpen = false);
-      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        if (_addOpen) ...[
-          FloatingActionButton.extended(
-            heroTag: 'addEvent',
-            onPressed: () => open(const HealthEventScreen()),
-            icon: const Icon(Icons.vaccines),
-            label: const Text('Add Event', style: TextStyle(fontSize: 18)),
-          ),
-          const SizedBox(height: 12),
-          FloatingActionButton.extended(
-            heroTag: 'addCattle',
-            onPressed: () => open(const EditCattleScreen()),
-            icon: const Icon(Icons.pets),
-            label: const Text('Add Cattle', style: TextStyle(fontSize: 18)),
-          ),
-          const SizedBox(height: 12),
-        ],
-        FloatingActionButton.extended(
-          heroTag: 'add',
-          onPressed: () => setState(() => _addOpen = !_addOpen),
-          icon: Icon(_addOpen ? Icons.close : Icons.add),
-          label: Text(_addOpen ? 'Close' : 'Add', style: const TextStyle(fontSize: 18)),
-        ),
-      ],
-    );
-  }
-
-  static const _titles = ['Krishna Gir Gaushala', 'Herd', 'Milk', 'More'];
+  static const _titles = ['Krishna Gir Gaushala', 'Milk', 'Cash', 'More'];
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -165,21 +125,21 @@ class _ShellState extends State<_Shell> {
         ],
       ),
     ),
-    body: IndexedStack(index: _tab, children: const [HomeScreen(), HerdScreen(), MilkScreen(), MoreScreen()]),
-    floatingActionButton: _tab == 1 ? _addButton(context) : null,
+    body: IndexedStack(index: _tab, children: const [HomeScreen(), MilkScreen(), CashScreen(), MoreScreen()]),
     bottomNavigationBar: NavigationBar(
       selectedIndex: _tab,
-      onDestinationSelected: (i) => setState(() {
-        _tab = i;
-        _addOpen = false;
-      }),
+      onDestinationSelected: (i) => setState(() => _tab = i),
       destinations: const [
         NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
-        NavigationDestination(icon: Icon(Icons.list_alt), label: 'Herd'),
         NavigationDestination(
           icon: Icon(Icons.water_drop_outlined),
           selectedIcon: Icon(Icons.water_drop),
           label: 'Milk',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.account_balance_wallet_outlined),
+          selectedIcon: Icon(Icons.account_balance_wallet),
+          label: 'Cash',
         ),
         NavigationDestination(icon: Icon(Icons.more_horiz), label: 'More'),
       ],

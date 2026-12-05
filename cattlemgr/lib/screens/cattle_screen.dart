@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../data/farm_controller.dart';
@@ -56,6 +59,8 @@ class _CattleScreenState extends State<CattleScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
+          _Photo(cattle: c, file: farm.photoFile(c), onEdit: () => _editPhoto(c)),
+          const SizedBox(height: 12),
           if (c.isSold)
             Card(
               color: const Color(0xFFFFF3E0),
@@ -264,6 +269,54 @@ class _CattleScreenState extends State<CattleScreen> {
       if (pregnantStages.contains(c.stage)) big('Calved', Icons.child_friendly, () => _calved(c)),
       const SizedBox(height: 6),
     ];
+  }
+
+  /// Take or choose a photo (camera only on the phone), or remove it.
+  Future<void> _editPhoto(Cattle c) async {
+    final farm = context.read<FarmController>();
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!isDesktop)
+              ListTile(
+                leading: const Icon(Icons.photo_camera),
+                title: const Text('Take photo', style: TextStyle(fontSize: 18)),
+                onTap: () => Navigator.pop(context, 'camera'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: Text(isDesktop ? 'Choose picture' : 'Choose from gallery', style: const TextStyle(fontSize: 18)),
+              onTap: () => Navigator.pop(context, 'gallery'),
+            ),
+            if (c.photo != null)
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: const Text('Remove photo', style: TextStyle(fontSize: 18)),
+                onTap: () => Navigator.pop(context, 'remove'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null) return;
+    try {
+      if (choice == 'remove') {
+        await farm.removePhoto(c.id!);
+        return;
+      }
+      final picked = await ImagePicker().pickImage(
+        source: choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 80,
+      );
+      if (picked != null) await farm.setPhoto(c.id!, picked.path);
+    } catch (e) {
+      if (mounted) toast(context, 'Could not save photo: $e');
+    }
   }
 
   Future<void> _changeWard(Cattle c) async {
@@ -627,6 +680,55 @@ class _LactationTile extends StatelessWidget {
           for (final line in lines) Text(line, style: const TextStyle(fontSize: 16)),
         ],
       ),
+    );
+  }
+}
+
+/// Cow photo at the top of the card; tap to see it full screen.
+class _Photo extends StatelessWidget {
+  const _Photo({required this.cattle, required this.file, required this.onEdit});
+
+  final Cattle cattle;
+  final File? file;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = file;
+    if (f == null || !f.existsSync()) {
+      if (cattle.isSold) return const SizedBox.shrink();
+      return OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+        onPressed: onEdit,
+        icon: const Icon(Icons.add_a_photo_outlined),
+        label: const Text('Add photo', style: TextStyle(fontSize: 17)),
+      );
+    }
+    return Stack(
+      children: [
+        GestureDetector(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => PhotoViewer(file: f, title: cattle.label),
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.file(f, height: 230, width: double.infinity, fit: BoxFit.cover),
+          ),
+        ),
+        if (!cattle.isSold)
+          Positioned(
+            right: 8,
+            bottom: 8,
+            child: IconButton.filledTonal(
+              tooltip: 'Change photo',
+              onPressed: onEdit,
+              icon: const Icon(Icons.photo_camera),
+            ),
+          ),
+      ],
     );
   }
 }

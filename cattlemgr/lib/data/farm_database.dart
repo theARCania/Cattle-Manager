@@ -29,16 +29,20 @@ const cameInHeatValue = 'Heat';
 const herdAsset = 'assets/data/herd.csv';
 
 class FarmDatabase {
-  FarmDatabase(this.db);
+  FarmDatabase(this.db, {this.dataDir});
 
   final Database db;
 
-  static const _tables = ['cattle', 'breeding', 'lactation', 'daily_milk', 'weekly_milk', 'health'];
+  /// Folder holding the database; cow photos live in its `photos` folder.
+  /// Null in tests that never touch photos.
+  final String? dataDir;
+
+  static const _tables = ['cattle', 'breeding', 'lactation', 'daily_milk', 'weekly_milk', 'health', 'cash'];
 
   /// Tables an older backup may not have yet.
-  static const _optionalTables = {'lactation'};
+  static const _optionalTables = {'lactation', 'cash'};
 
-  static const _version = 2;
+  static const _version = 3;
 
   static Future<FarmDatabase> open() async {
     // Windows/Linux have no native sqflite; use the bundled SQLite via FFI and
@@ -48,11 +52,17 @@ class FarmDatabase {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     }
-    final dir = desktop ? await getApplicationSupportDirectory() : await getApplicationDocumentsDirectory();
+    // On Windows the support folder is named after the product, so renaming the
+    // app would start an empty database; keep the original "Cattle Manager" folder.
+    final dir = desktop
+        ? Directory(p.join(p.dirname((await getApplicationSupportDirectory()).path), 'Cattle Manager'))
+        : await getApplicationDocumentsDirectory();
+    await dir.create(recursive: true);
     return openAt(p.join(dir.path, 'cattle_v2.db'));
   }
 
   static Future<FarmDatabase> openAt(String path) async => FarmDatabase(
+    dataDir: p.dirname(path),
     await openDatabase(
       path,
       version: _version,
@@ -62,7 +72,8 @@ class FarmDatabase {
     ),
   );
 
-  static Future<FarmDatabase> openForTesting() async => FarmDatabase(
+  static Future<FarmDatabase> openForTesting({String? dataDir}) async => FarmDatabase(
+    dataDir: dataDir,
     await openDatabase(
       inMemoryDatabasePath,
       version: _version,
@@ -92,6 +103,7 @@ class FarmDatabase {
         sold_date TEXT,
         sold_note TEXT,
         ward TEXT,
+        photo TEXT,
         sort_order INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('''
@@ -132,7 +144,18 @@ class FarmDatabase {
         notes TEXT
       )''');
     await db.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)');
+    await _createCash(db);
   }
+
+  /// Cash book, like the farm's Cash sheet: each line is money received or paid.
+  static Future<void> _createCash(DatabaseExecutor db) => db.execute('''
+    CREATE TABLE cash (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL,
+      received REAL NOT NULL DEFAULT 0,
+      paid REAL NOT NULL DEFAULT 0,
+      particulars TEXT NOT NULL DEFAULT ''
+    )''');
 
   static Future<void> _createLactation(DatabaseExecutor db) => db.execute('''
     CREATE TABLE lactation (
@@ -157,6 +180,10 @@ class FarmDatabase {
         noHeat,
         addDays(isoDate(today()), -heatDays),
       ]);
+    }
+    if (from < 3) {
+      await db.execute('ALTER TABLE cattle ADD COLUMN photo TEXT');
+      await _createCash(db);
     }
   }
 
@@ -523,6 +550,34 @@ class FarmDatabase {
 
   Future<void> setIntSetting(String key, int value) =>
       db.insert('settings', {'key': key, 'value': '$value'}, conflictAlgorithm: ConflictAlgorithm.replace);
+
+  Future<void> setPhoto(int id, String? fileName) =>
+      db.update('cattle', {'photo': fileName}, where: 'id = ?', whereArgs: [id]);
+
+  // ------------------------------------------------------------------- cash
+
+  Future<List<Map<String, Object?>>> cashEntries() => db.query('cash', orderBy: 'date DESC, id DESC');
+
+  Future<int> saveCash({
+    int? id,
+    required String date,
+    required double received,
+    required double paid,
+    required String particulars,
+  }) async {
+    final row = {'date': date, 'received': received, 'paid': paid, 'particulars': particulars.trim()};
+    if (id == null) return db.insert('cash', row);
+    await db.update('cash', row, where: 'id = ?', whereArgs: [id]);
+    return id;
+  }
+
+  Future<void> deleteCash(int id) => db.delete('cash', where: 'id = ?', whereArgs: [id]);
+
+  Future<void> importCash(List<Map<String, Object?>> rows) => db.transaction((txn) async {
+    for (final r in rows) {
+      await txn.insert('cash', r);
+    }
+  });
 
   // ----------------------------------------------------------------- backup
 

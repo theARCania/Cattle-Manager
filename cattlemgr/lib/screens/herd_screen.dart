@@ -10,7 +10,10 @@ import 'cattle_screen.dart';
 
 /// Herd list. With [only], shows just those stages (opened from a home count).
 class HerdScreen extends StatefulWidget {
-  const HerdScreen({this.only, this.ward, super.key});
+  const HerdScreen({this.only, this.ward, this.autofocus = false, super.key});
+
+  /// Open the keyboard on the search box straight away.
+  final bool autofocus;
 
   final Set<String>? only;
 
@@ -46,6 +49,7 @@ class _HerdScreenState extends State<HerdScreen> {
             children: [
               Expanded(
                 child: TextField(
+                  autofocus: widget.autofocus,
                   decoration: const InputDecoration(
                     hintText: 'Search name or tag',
                     prefixIcon: Icon(Icons.search),
@@ -113,7 +117,9 @@ class _Row extends StatelessWidget {
     if (aiStages.contains(c.stage) && c.checkDate != null) note = 'Check ${displayDate(c.checkDate)}';
     if (pregnantStages.contains(c.stage) && c.dueDate != null) note = 'Due ${displayDate(c.dueDate)}';
     if (note == null && !c.isCow && c.dob != null) note = ageLabel(c.dob);
+    final photo = context.read<FarmController>().photoFile(c);
     return ListTile(
+      leading: photo == null ? null : CircleAvatar(radius: 24, backgroundImage: FileImage(photo)),
       onLongPress: () async {
         final w = await pickWard(context, current: c.ward);
         if (w != null && context.mounted) {

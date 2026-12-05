@@ -1,4 +1,13 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../models/stages.dart';
 import '../utils/date_formatting.dart';
@@ -185,4 +194,54 @@ class _SuggestFieldState extends State<SuggestField> {
       ),
     ),
   );
+}
+
+bool get isDesktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
+/// Phone: the share sheet (WhatsApp, SMS…). Laptop: copies to the clipboard.
+Future<void> shareText(BuildContext context, String text) async {
+  if (isDesktop) {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (context.mounted) toast(context, 'Copied. Paste it into WhatsApp.');
+    return;
+  }
+  await SharePlus.instance.share(ShareParams(text: text));
+}
+
+/// Full-screen photo you can pinch or scroll to zoom; tap anywhere to close.
+class PhotoViewer extends StatelessWidget {
+  const PhotoViewer({required this.file, required this.title, super.key});
+
+  final File file;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.black,
+    appBar: AppBar(
+      backgroundColor: Colors.black,
+      foregroundColor: Colors.white,
+      title: Text(title, style: const TextStyle(color: Colors.white)),
+    ),
+    body: GestureDetector(
+      onTap: () => Navigator.pop(context),
+      child: InteractiveViewer(
+        maxScale: 6,
+        child: Center(child: Image.file(file, fit: BoxFit.contain)),
+      ),
+    ),
+  );
+}
+
+/// Phone: share sheet (WhatsApp, Drive…). Laptop: a normal "Save as" dialog.
+Future<void> shareFile(BuildContext context, String name, String text) async {
+  if (isDesktop) {
+    final saved = await FilePicker.saveFile(fileName: name, bytes: utf8.encode(text));
+    if (saved != null && context.mounted) toast(context, 'Saved $name');
+    return;
+  }
+  final dir = await getTemporaryDirectory();
+  final path = p.join(dir.path, name);
+  await File(path).writeAsString(text, flush: true);
+  await SharePlus.instance.share(ShareParams(title: name, files: [XFile(path)]));
 }
